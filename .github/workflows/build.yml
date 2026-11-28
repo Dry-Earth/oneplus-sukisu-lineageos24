@@ -77,8 +77,10 @@ env:
   KERNEL_REPO: LineageOS/android_kernel_oneplus_sm8750
   MODULES_REPO: LineageOS/android_kernel_oneplus_sm8750-modules
   DEVICETREES_REPO: LineageOS/android_kernel_oneplus_sm8750-devicetrees
+  # 官方 LineageOS 24 hummer Image 使用的 AOSP clang（banner: based on r596125）
   CLANG_REV: clang-r596125
   CLANG_SHA: 29182889399818f97baa65ea238c80e8117981eb
+  # Magisk 只用于提供 magiskboot（boot.img 解包/重打包）；设备的 root 是 FinaSU
   MAGISK_APK_URL: https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk
   MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
   AK3_REPO: https://github.com/osm0sis/AnyKernel3.git
@@ -322,6 +324,7 @@ jobs:
           ls -lh bootwork/stock-boot.img
 
       - name: Prepare magiskboot
+        # 不是安装 Magisk；只从 APK 里提取 x86_64 的 libmagiskboot.so 用于 boot.img 解包/重打包
         run: |
           set -euxo pipefail
           curl -fL --retry 3 --retry-all-errors -o Magisk.apk "${MAGISK_APK_URL}"
