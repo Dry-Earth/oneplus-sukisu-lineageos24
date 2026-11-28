@@ -60,7 +60,7 @@ Actions → **Build hummer kernel (LineageOS 24 + FinaSU + SUSFS)** → Run work
 | `manifest_url` | 直接贴 `.../full/hummer/20261127/build-manifest.xml`，优先于 `build_date` |
 | `finasu_ref` | 默认 `v1.7.0`（仅用于 Release 说明） |
 | `finasu_commit` | 默认 `a85c03ab...`（实际编译的源码 SHA） |
-| `susfs_commit` | 默认 `f98f082...`（SUSFS v2.4.0） |
+| `susfs_commit` | 默认 `b41077f9...`（SUSFS v2.4.0） |
 | `manager_size` / `manager_hash` | 管理器签名证书 DER 长度 / SHA-256 |
 | `manager_apk_url` | 管理器 APK 下载地址（仅用于附带 Release） |
 | `manager_apk_sha256` | 管理器 APK 文件 SHA-256（留空不校验） |
@@ -109,6 +109,7 @@ Actions → **Build hummer kernel (LineageOS 24 + FinaSU + SUSFS)** → Run work
 
 ## 📝 版本历史
 
+- **2026-11-29**：SUSFS 更新到 `b41077f9`，修复 `sus_path` 对 isolated process 的错误逻辑（WebView/WebUI 白屏）。
 - **2026-11-28**：workflow 改为从官方 `build-manifest.xml` 自动解析 kernel / modules / devicetrees commit，并从官方 `boot.img` 提取配置；支持每日定时构建与自动 Release。
 - **finasu-v1.7.0（2026-11-23）**：底包由 crDroid 内核树换为 LineageOS 24 内核树；KernelSU 官方版换为 FinaSU v1.7.0 内置 + SUSFS Inline；SUSFS v2.3.0 升至 v2.4.0。
 - **6.6（2026-10-15）**：crDroid 底包 + KernelSU v3.3.1 内置 + SuSFS v2.3.0（已停更，见 Releases）。

@@ -35,7 +35,7 @@ on:
       susfs_commit:
         description: "SUSFS commit（gki-android15-6.6）"
         required: false
-        default: "f98f08223bbf469cc0a1542166383d253557fc32"
+        default: "b41077f9aac029bc1f80df1257496a81ae3e572f"
       manager_size:
         description: "FinaSU 管理器签名证书 DER 长度（hex）"
         required: false
@@ -276,7 +276,7 @@ jobs:
 
       - name: Apply SUSFS v2.4.0
         env:
-          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
+          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'b41077f9aac029bc1f80df1257496a81ae3e572f' }}
         run: |
           set -euxo pipefail
           git init -q ws/susfs
@@ -486,7 +486,7 @@ jobs:
         env:
           FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
           FINASU_COMMIT: ${{ inputs.finasu_commit || 'a85c03ab6be57fd1a81a6d345eb5aa8275652b42' }}
-          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
+          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'b41077f9aac029bc1f80df1257496a81ae3e572f' }}
           MANAGER_SIZE: ${{ inputs.manager_size || '0x2cc' }}
           MANAGER_HASH: ${{ inputs.manager_hash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
           MANAGER_APK_SHA256: ${{ inputs.manager_apk_sha256 || '38fe0ac1383e18f02035b1c2e617337cd43372f79b288f521e5180f04b59ce75' }}
@@ -534,7 +534,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
           FINASU_COMMIT: ${{ inputs.finasu_commit || 'a85c03ab6be57fd1a81a6d345eb5aa8275652b42' }}
-          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
+          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'b41077f9aac029bc1f80df1257496a81ae3e572f' }}
           MANAGER_SIZE: ${{ inputs.manager_size || '0x2cc' }}
           MANAGER_HASH: ${{ inputs.manager_hash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
         run: |
