@@ -70,13 +70,20 @@ Actions → **Build hummer kernel (LineageOS 24 + FinaSU + SUSFS)** → Run work
 ### 关键点
 
 - **内核 commit 来自 manifest**，不是“分支最新”；源码、版本串、官方模块三者不会错位。
-- **配置每次都从官方 boot.img 提取**，不会再出现 `device.config` 被 `olddefconfig` 关掉 BTF 导致卡一屏的问题。
+- **配置每次都从官方 boot.img 提取**；上游 v1 曾因缺 BTF 卡一加 logo，v3 已用 BTF + pahole 1.25 修复（见上游 release notes）。本仓库的 20261127 构建尚未真机验证，刷前务必备份 boot。
 - 编译时显式传 `KERNELRELEASE`，避免 dirty 树让版本串多出 `+`；版本串必须和手机 `uname -r` 一致。
 - 只编 `Image`，`vendor_dlkm` / `system_dlkm` 原厂模块不动，靠同 commit + 同 config 保证 vermagic / MODVERSIONS CRC 匹配。
 - `device.config` 仅作为旧版参考；CI 不再用它当基线。
 - 第三方源码全部钉死到 commit；Magisk / 管理器 APK 下载后校验 SHA-256；`actions/checkout` 不持久化凭据。
 - 定时 workflow 在公开仓库连续 60 天无活动时可能被 GitHub 暂停，届时手动 Run 一次即可恢复。
 - 如果上游改了 `fs/` 相关代码导致 SUSFS 补丁 hunk 冲突，workflow 会在 `patch` 步骤直接失败，不会产出半成品。
+
+### 更新策略
+
+- **LineageOS 更新**：不用改任何 pin。定时任务从新的 `build-manifest.xml` 解析 kernel / modules / devicetrees 的 SHA，版本串和官方 config 自动跟随。手机先 OTA 到同一 nightly。
+- **FinaSU 更新**：改 `finasu_ref` / `finasu_commit` / `manager_apk_url` / `manager_apk_sha256`。管理器只是版本升级、签名证书没变时，旧内核仍然认（内核校验的是证书，不是 APK 版本）；只有换了签名 key 才需要改 `manager_size` / `manager_hash` 并重编。
+- **SUSFS / AnyKernel3 / Magisk 更新**：改对应的 commit / sha256。SUSFS 补丁和 kernel 版本强相关，建议先跑一次验证再发。
+- pin 的目的不是“永不更新”，而是让每次构建用哪份代码可复现、可审计；更新是显式动作，不会被上游悄悄带走。
 
 ---
 
@@ -85,6 +92,7 @@ Actions → **Build hummer kernel (LineageOS 24 + FinaSU + SUSFS)** → Run work
 > [!WARNING]
 > 刷入第三方内核具有一定风险。在执行任何刷写操作前，请务必备份当前设备的 `boot` 分区镜像。
 > 刷入前请核对：设置 → 关于手机 → 内核版本应以 `6.6.144-4k` 开头，并且与当前 ROM 的 `uname -r` 一致；具体版本串以对应 Release 说明为准。
+> 本仓库的 20261127 构建尚未真机验证；上游 20261120 的 v3 已实测通过。第一次刷请保留 stock boot，并确认 fastboot 可用。
 
 ### 方式一：通过 Kernel Flasher / ReKernelFlasher（推荐）
 1. 在 [Releases](../../releases) 页面下载最新构建的 `AK3-*.zip` 刷机包。
