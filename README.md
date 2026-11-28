@@ -58,10 +58,12 @@ Actions → **Build hummer kernel (LineageOS 24 + FinaSU + SUSFS)** → Run work
 | --- | --- |
 | `build_date` | 例如 `20261127`；留空 = 最新 24.0 nightly |
 | `manifest_url` | 直接贴 `.../full/hummer/20261127/build-manifest.xml`，优先于 `build_date` |
-| `finasu_ref` | 默认 `v1.7.0` |
+| `finasu_ref` | 默认 `v1.7.0`（仅用于 Release 说明） |
+| `finasu_commit` | 默认 `a85c03ab...`（实际编译的源码 SHA） |
 | `susfs_commit` | 默认 `f98f082...`（SUSFS v2.4.0） |
 | `manager_size` / `manager_hash` | 管理器签名证书 DER 长度 / SHA-256 |
 | `manager_apk_url` | 管理器 APK 下载地址（仅用于附带 Release） |
+| `manager_apk_sha256` | 管理器 APK 文件 SHA-256（留空不校验） |
 | `publish_release` | 是否创建 Release |
 | `force` | 已存在 Release 也重编 |
 
@@ -72,6 +74,7 @@ Actions → **Build hummer kernel (LineageOS 24 + FinaSU + SUSFS)** → Run work
 - 编译时显式传 `KERNELRELEASE`，避免 dirty 树让版本串多出 `+`；版本串必须和手机 `uname -r` 一致。
 - 只编 `Image`，`vendor_dlkm` / `system_dlkm` 原厂模块不动，靠同 commit + 同 config 保证 vermagic / MODVERSIONS CRC 匹配。
 - `device.config` 仅作为旧版参考；CI 不再用它当基线。
+- 第三方源码全部钉死到 commit；Magisk / 管理器 APK 下载后校验 SHA-256；`actions/checkout` 不持久化凭据。
 - 定时 workflow 在公开仓库连续 60 天无活动时可能被 GitHub 暂停，届时手动 Run 一次即可恢复。
 - 如果上游改了 `fs/` 相关代码导致 SUSFS 补丁 hunk 冲突，workflow 会在 `patch` 步骤直接失败，不会产出半成品。
 

@@ -25,9 +25,13 @@ on:
         required: false
         default: ""
       finasu_ref:
-        description: "FinaSU tag/分支"
+        description: "FinaSU 标签（仅用于 Release 说明）"
         required: false
         default: "v1.7.0"
+      finasu_commit:
+        description: "FinaSU 源码 commit（实际编译用，固定 SHA）"
+        required: false
+        default: "a85c03ab6be57fd1a81a6d345eb5aa8275652b42"
       susfs_commit:
         description: "SUSFS commit（gki-android15-6.6）"
         required: false
@@ -44,6 +48,10 @@ on:
         description: "FinaSU 管理器 APK 下载地址（仅用于附带 Release）"
         required: false
         default: "https://github.com/LyraVoid/FinaSU/releases/download/v1.7.0/FinaSU_v1.7.0_33224-release.apk"
+      manager_apk_sha256:
+        description: "管理器 APK 文件 SHA-256（留空则不校验）"
+        required: false
+        default: "38fe0ac1383e18f02035b1c2e617337cd43372f79b288f521e5180f04b59ce75"
       publish_release:
         description: "是否创建 GitHub Release"
         type: boolean
@@ -72,7 +80,9 @@ env:
   CLANG_REV: clang-r596125
   CLANG_SHA: 29182889399818f97baa65ea238c80e8117981eb
   MAGISK_APK_URL: https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk
+  MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
   AK3_REPO: https://github.com/osm0sis/AnyKernel3.git
+  AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
 
 jobs:
   resolve:
@@ -92,7 +102,9 @@ jobs:
       devicetrees_sha: ${{ steps.meta.outputs.devicetrees_sha }}
     steps:
       - name: Checkout build repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Resolve manifest, boot.img and kernel revisions
         id: meta
@@ -151,7 +163,9 @@ jobs:
           df -h
 
       - name: Checkout build repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -164,7 +178,7 @@ jobs:
 
       - name: Restore clang r596125
         id: clang-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: clang-stock
           key: ${{ runner.os }}-clang-${{ env.CLANG_REV }}-${{ env.CLANG_SHA }}-v1
@@ -238,11 +252,21 @@ jobs:
       - name: Integrate FinaSU (built-in)
         env:
           FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
+          FINASU_COMMIT: ${{ inputs.finasu_commit || 'a85c03ab6be57fd1a81a6d345eb5aa8275652b42' }}
         run: |
           set -euxo pipefail
-          git clone -q --depth 1 --branch "${FINASU_REF}" \
-            https://github.com/LyraVoid/FinaSU.git FinaSU
+          git init -q FinaSU
+          git -C FinaSU remote add origin https://github.com/LyraVoid/FinaSU.git
+          if ! git -C FinaSU fetch -q --depth 1 --no-tags origin "${FINASU_COMMIT}"; then
+            if ! git -C FinaSU fetch -q --depth 1 --no-tags origin "refs/tags/${FINASU_REF}:refs/tags/${FINASU_REF}"; then
+              git -C FinaSU fetch -q --no-tags --depth 200 origin master
+            fi
+          fi
+          git -C FinaSU checkout -q "${FINASU_COMMIT}"
+          git -C FinaSU fetch -q --depth 1 origin "refs/tags/${FINASU_REF}:refs/tags/${FINASU_REF}" || true
+          test "$(git -C FinaSU rev-parse HEAD)" = "${FINASU_COMMIT}"
           test -d FinaSU/kernel
+          echo "FinaSU ${FINASU_REF} @ ${FINASU_COMMIT}"
           cd ws/common
           sh "${GITHUB_WORKSPACE}/FinaSU/kernel/setup.sh" --dir "${GITHUB_WORKSPACE}/FinaSU"
           test -L drivers/kernelsu
@@ -301,6 +325,7 @@ jobs:
         run: |
           set -euxo pipefail
           curl -fL --retry 3 --retry-all-errors -o Magisk.apk "${MAGISK_APK_URL}"
+          echo "${MAGISK_SHA256}  Magisk.apk" | sha256sum -c -
           unzip -o Magisk.apk lib/x86_64/libmagiskboot.so -d magisk
           install -m 755 magisk/lib/x86_64/libmagiskboot.so bootwork/magiskboot
 
@@ -420,7 +445,13 @@ jobs:
       - name: Package AnyKernel3
         run: |
           set -euxo pipefail
-          git clone -q --depth 1 "${AK3_REPO}" ak3
+          git init -q ak3
+          git -C ak3 remote add origin "${AK3_REPO}"
+          if ! git -C ak3 fetch -q --depth 1 --no-tags origin "${AK3_COMMIT}"; then
+            git -C ak3 fetch -q --no-tags --depth 200 origin master
+          fi
+          git -C ak3 checkout -q "${AK3_COMMIT}"
+          test "$(git -C ak3 rev-parse HEAD)" = "${AK3_COMMIT}"
           cp ws/common/arch/arm64/boot/Image ak3/Image
           cd ak3
           sed -i 's/^device.name1=.*/device.name1=hummer/' anykernel.sh
@@ -439,17 +470,23 @@ jobs:
       - name: Download FinaSU manager APK
         env:
           MANAGER_APK_URL: ${{ inputs.manager_apk_url || 'https://github.com/LyraVoid/FinaSU/releases/download/v1.7.0/FinaSU_v1.7.0_33224-release.apk' }}
+          MANAGER_APK_SHA256: ${{ inputs.manager_apk_sha256 || '38fe0ac1383e18f02035b1c2e617337cd43372f79b288f521e5180f04b59ce75' }}
         run: |
           set -euxo pipefail
           curl -fL --retry 3 --retry-all-errors -o "FinaSU-${DEVICE}-manager.apk" "${MANAGER_APK_URL}"
+          if [ -n "${MANAGER_APK_SHA256}" ]; then
+            echo "${MANAGER_APK_SHA256}  FinaSU-${DEVICE}-manager.apk" | sha256sum -c -
+          fi
           ls -lh "FinaSU-${DEVICE}-manager.apk"
 
       - name: Write build info
         env:
           FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
+          FINASU_COMMIT: ${{ inputs.finasu_commit || 'a85c03ab6be57fd1a81a6d345eb5aa8275652b42' }}
           SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
           MANAGER_SIZE: ${{ inputs.manager_size || '0x2cc' }}
           MANAGER_HASH: ${{ inputs.manager_hash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
+          MANAGER_APK_SHA256: ${{ inputs.manager_apk_sha256 || '38fe0ac1383e18f02035b1c2e617337cd43372f79b288f521e5180f04b59ce75' }}
         run: |
           set -euxo pipefail
           cp ws/common/.config kernel.config
@@ -464,14 +501,17 @@ jobs:
             echo "modules_sha: ${MODULES_SHA}"
             echo "devicetrees_sha: ${DEVICETREES_SHA}"
             echo "finasu_ref: ${FINASU_REF}"
+            echo "finasu_commit: ${FINASU_COMMIT}"
             echo "susfs_commit: ${SUSFS_COMMIT}"
             echo "toolchain: ${CLANG_REV}"
             echo "manager_size: ${MANAGER_SIZE}"
             echo "manager_hash: ${MANAGER_HASH}"
+            echo "manager_apk_sha256: ${MANAGER_APK_SHA256}"
+            echo "ak3_commit: ${AK3_COMMIT}"
           } | tee build-info.txt
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: hummer-finasu-${{ needs.resolve.outputs.date }}
           if-no-files-found: error
@@ -490,6 +530,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
+          FINASU_COMMIT: ${{ inputs.finasu_commit || 'a85c03ab6be57fd1a81a6d345eb5aa8275652b42' }}
           SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
           MANAGER_SIZE: ${{ inputs.manager_size || '0x2cc' }}
           MANAGER_HASH: ${{ inputs.manager_hash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
@@ -504,10 +545,18 @@ jobs:
           - 内核 commit: ${KERNEL_SHA}
           - modules commit: ${MODULES_SHA}
           - devicetrees commit: ${DEVICETREES_SHA}
-          - FinaSU: ${FINASU_REF}
+          - FinaSU: ${FINASU_REF} (${FINASU_COMMIT})
           - SUSFS: v2.4.0 (${SUSFS_COMMIT})
           - 工具链: ${CLANG_REV}
           - 管理器证书: ${MANAGER_SIZE} / ${MANAGER_HASH}
+
+          ### 源码
+
+          - kernel: https://github.com/LineageOS/android_kernel_oneplus_sm8750/commit/${KERNEL_SHA}
+          - modules: https://github.com/LineageOS/android_kernel_oneplus_sm8750-modules/commit/${MODULES_SHA}
+          - devicetrees: https://github.com/LineageOS/android_kernel_oneplus_sm8750-devicetrees/commit/${DEVICETREES_SHA}
+          - FinaSU: https://github.com/LyraVoid/FinaSU/commit/${FINASU_COMMIT}
+          - SUSFS: https://gitlab.com/simonpunk/susfs4ksu/-/commit/${SUSFS_COMMIT}
 
           ### 刷入
 
