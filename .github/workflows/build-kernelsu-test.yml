@@ -1,0 +1,409 @@
+# Official KernelSU (no SUSFS) diagnostic build
+#
+# Purpose: isolate whether the blank module WebUI comes from FinaSU/SUSFS or
+# from WebView / userspace. This builds the same LineageOS kernel with the
+# official KernelSU v3.3.1 built in, no SUSFS, and bundles the official
+# KernelSU manager APK.
+#
+# This workflow only uploads an artifact; it does not create a Release.
+
+name: Build hummer kernel (official KernelSU test, no SUSFS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_date:
+        description: "LineageOS 构建日期 YYYYMMDD"
+        required: true
+        default: "20261127"
+      manifest_url:
+        description: "可选：build-manifest.xml 完整链接（优先于 build_date）"
+        required: false
+        default: ""
+      kernelsu_ref:
+        description: "KernelSU tag"
+        required: false
+        default: "v3.3.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hummer-kernelsu-test-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEVICE: hummer
+  LOS_VERSION: "24.0"
+  LOS_BRANCH: lineage-24.0
+  KERNEL_REPO: LineageOS/android_kernel_oneplus_sm8750
+  MODULES_REPO: LineageOS/android_kernel_oneplus_sm8750-modules
+  DEVICETREES_REPO: LineageOS/android_kernel_oneplus_sm8750-devicetrees
+  CLANG_REV: clang-r596125
+  CLANG_SHA: 29182889399818f97baa65ea238c80e8117981eb
+  MAGISK_APK_URL: https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk
+  MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
+  AK3_REPO: https://github.com/osm0sis/AnyKernel3.git
+  AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+  KSU_APK_URL: https://github.com/tiann/KernelSU/releases/download/v3.3.1/KernelSU_v3.3.1_32680-release.apk
+  KSU_APK_SHA256: b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450
+
+jobs:
+  resolve:
+    name: Resolve LineageOS build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      device: ${{ steps.meta.outputs.device }}
+      date: ${{ steps.meta.outputs.date }}
+      manifest_url: ${{ steps.meta.outputs.manifest_url }}
+      boot_url: ${{ steps.meta.outputs.boot_url }}
+      boot_sha256: ${{ steps.meta.outputs.boot_sha256 }}
+      kernel_sha: ${{ steps.meta.outputs.kernel_sha }}
+      modules_sha: ${{ steps.meta.outputs.modules_sha }}
+      devicetrees_sha: ${{ steps.meta.outputs.devicetrees_sha }}
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Resolve manifest, boot.img and kernel revisions
+        id: meta
+        env:
+          MANIFEST_URL: ${{ inputs.manifest_url }}
+          BUILD_DATE: ${{ inputs.build_date }}
+          DEVICE: ${{ env.DEVICE }}
+          LOS_VERSION: ${{ env.LOS_VERSION }}
+        run: |
+          set -euo pipefail
+          python3 scripts/resolve_build.py
+
+  build:
+    name: Build official-KernelSU kernel
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      DEVICE: ${{ needs.resolve.outputs.device }}
+      BUILD_DATE: ${{ needs.resolve.outputs.date }}
+      MANIFEST_URL: ${{ needs.resolve.outputs.manifest_url }}
+      BOOT_URL: ${{ needs.resolve.outputs.boot_url }}
+      BOOT_SHA256: ${{ needs.resolve.outputs.boot_sha256 }}
+      KERNEL_SHA: ${{ needs.resolve.outputs.kernel_sha }}
+      MODULES_SHA: ${{ needs.resolve.outputs.modules_sha }}
+      DEVICETREES_SHA: ${{ needs.resolve.outputs.devicetrees_sha }}
+    steps:
+      - name: Free disk space
+        run: |
+          set -euxo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
+
+      - name: Checkout build repo
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev dwarves zip unzip \
+            lz4 bzip2 xz-utils zstd build-essential python3 cpio rsync
+          pahole --version
+
+      - name: Restore clang r596125
+        id: clang-cache
+        uses: actions/cache@v5
+        with:
+          path: clang-stock
+          key: ${{ runner.os }}-clang-${{ env.CLANG_REV }}-${{ env.CLANG_SHA }}-v1
+
+      - name: Download clang r596125
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
+          ok=0
+          for url in \
+            "${base}/${CLANG_SHA}/${CLANG_REV}.tar.gz" \
+            "${base}/refs/heads/android17-release/${CLANG_REV}.tar.gz" \
+            "${base}/refs/heads/android17-qpr1-release/${CLANG_REV}.tar.gz" \
+            "${base}/refs/heads/android17-qpr2-release/${CLANG_REV}.tar.gz"; do
+            echo "==> ${url}"
+            if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
+              rm -rf clang-stock
+              mkdir -p clang-stock
+              tar -xzf /tmp/clang.tar.gz -C clang-stock
+              ok=1
+              break
+            fi
+          done
+          test "${ok}" = "1"
+          test -x clang-stock/bin/clang
+
+      - name: Verify clang
+        run: |
+          set -euxo pipefail
+          clang-stock/bin/clang --version | head -n 2
+          clang-stock/bin/clang --version | grep -q 'r596125'
+
+      - name: Checkout kernel, modules and devicetrees at manifest revisions
+        run: |
+          set -euxo pipefail
+          mkdir -p ws
+
+          git init -q ws/common
+          git -C ws/common remote add origin "https://github.com/${KERNEL_REPO}.git"
+          if ! git -C ws/common fetch -q --depth 1 --no-tags origin "${KERNEL_SHA}"; then
+            git -C ws/common fetch -q --no-tags --depth 200 origin "${LOS_BRANCH}"
+          fi
+          git -C ws/common checkout -q "${KERNEL_SHA}"
+          test "$(git -C ws/common rev-parse HEAD)" = "${KERNEL_SHA}"
+          rm -rf ws/common/.git
+
+          git init -q ws/sm8750-modules
+          git -C ws/sm8750-modules remote add origin "https://github.com/${MODULES_REPO}.git"
+          if ! git -C ws/sm8750-modules fetch -q --depth 1 --no-tags origin "${MODULES_SHA}"; then
+            git -C ws/sm8750-modules fetch -q --no-tags --depth 200 origin "${LOS_BRANCH}"
+          fi
+          git -C ws/sm8750-modules checkout -q "${MODULES_SHA}"
+          test "$(git -C ws/sm8750-modules rev-parse HEAD)" = "${MODULES_SHA}"
+          rm -rf ws/sm8750-modules/.git
+
+          git init -q ws/sm8750-devicetrees
+          git -C ws/sm8750-devicetrees remote add origin "https://github.com/${DEVICETREES_REPO}.git"
+          if ! git -C ws/sm8750-devicetrees fetch -q --depth 1 --no-tags origin "${DEVICETREES_SHA}"; then
+            git -C ws/sm8750-devicetrees fetch -q --no-tags --depth 200 origin "${LOS_BRANCH}"
+          fi
+          git -C ws/sm8750-devicetrees checkout -q "${DEVICETREES_SHA}"
+          test "$(git -C ws/sm8750-devicetrees rev-parse HEAD)" = "${DEVICETREES_SHA}"
+          rm -rf ws/sm8750-devicetrees/.git
+
+          test -L ws/common/drivers/soc/oplus/boot
+          test -L ws/common/drivers/base/kernelFwUpdate
+
+      - name: Integrate official KernelSU (built-in)
+        env:
+          KSU_REF: ${{ inputs.kernelsu_ref || 'v3.3.1' }}
+        run: |
+          set -euxo pipefail
+          cd ws/common
+          curl -fL --retry 3 --retry-all-errors \
+            -o /tmp/ksu-setup.sh \
+            "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh"
+          sh /tmp/ksu-setup.sh "${KSU_REF}"
+          test -L drivers/kernelsu
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig
+
+      - name: Download official boot.img
+        run: |
+          set -euxo pipefail
+          mkdir -p bootwork
+          urls=(
+            "${BOOT_URL}"
+            "https://mirrors.ustc.edu.cn/lineageos/full/${DEVICE}/${BUILD_DATE}/boot.img"
+          )
+          ok=0
+          for url in "${urls[@]}"; do
+            echo "==> ${url}"
+            if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 \
+                 -A "Mozilla/5.0" -o bootwork/stock-boot.img "${url}"; then
+              if [ -z "${BOOT_SHA256}" ]; then
+                ok=1
+                break
+              fi
+              if echo "${BOOT_SHA256}  bootwork/stock-boot.img" | sha256sum -c -; then
+                ok=1
+                break
+              fi
+              echo "sha256 mismatch, trying next mirror"
+            fi
+          done
+          test "${ok}" = "1"
+          ls -lh bootwork/stock-boot.img
+
+      - name: Prepare magiskboot
+        # 不是安装 Magisk；只从 APK 里提取 x86_64 的 libmagiskboot.so 用于 boot.img 解包/重打包
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 --retry-all-errors -o Magisk.apk "${MAGISK_APK_URL}"
+          echo "${MAGISK_SHA256}  Magisk.apk" | sha256sum -c -
+          unzip -o Magisk.apk lib/x86_64/libmagiskboot.so -d magisk
+          install -m 755 magisk/lib/x86_64/libmagiskboot.so bootwork/magiskboot
+
+      - name: Extract official kernel config
+        run: |
+          set -euxo pipefail
+          cd bootwork
+          ./magiskboot unpack stock-boot.img
+          ls -lh kernel
+          if ! sh ../ws/common/scripts/extract-ikconfig kernel > stock.config 2> extract.err \
+             || ! grep -q '^CONFIG_' stock.config; then
+            echo "==> direct extraction failed, trying decompressed kernel"
+            cat extract.err || true
+            rm -f kernel.raw
+            ./magiskboot decompress kernel kernel.raw || cp kernel kernel.raw
+            sh ../ws/common/scripts/extract-ikconfig kernel.raw > stock.config
+          fi
+          test -s stock.config
+          grep -q '^CONFIG_IKCONFIG=y' stock.config
+          grep -q '^CONFIG_DEBUG_INFO_BTF=y' stock.config
+          echo "stock config: $(grep -c '^CONFIG_' stock.config) options"
+
+      - name: Compute kernel release string
+        id: release
+        run: |
+          set -euxo pipefail
+          cd ws/common
+          version=$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} /^SUBLEVEL =/{s=$3} END{print v"."p"."s}' Makefile)
+          short="${KERNEL_SHA:0:12}"
+          base=$(sed -n 's/^CONFIG_LOCALVERSION="\(.*\)"$/\1/p' "${GITHUB_WORKSPACE}/bootwork/stock.config" | head -n 1)
+          base=$(printf '%s' "${base}" | sed -E 's/-g[0-9a-f]{12}$//')
+          test -n "${base}"
+          localversion="${base}-g${short}"
+          release="${version}${localversion}"
+          echo "KERNEL_RELEASE=${release}" >> "${GITHUB_ENV}"
+          echo "release=${release}" >> "${GITHUB_OUTPUT}"
+          echo "localversion=${localversion}" >> "${GITHUB_OUTPUT}"
+          echo "kernelrelease expected: ${release}"
+
+      - name: Prepare kernel config (stock + official KernelSU fragment)
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          python3 scripts/prepare_config.py \
+            --stock bootwork/stock.config \
+            --fragment config/hummer_kernelsu.config \
+            --localversion="${{ steps.release.outputs.localversion }}" \
+            --out ws/common/.config
+          cd ws/common
+          make ARCH=arm64 LLVM=1 olddefconfig
+
+      - name: Verify config and release string
+        env:
+          LOCALVERSION_VALUE: ${{ steps.release.outputs.localversion }}
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/common
+          for opt in \
+            CONFIG_KSU CONFIG_KPROBES CONFIG_EXT4_FS CONFIG_KALLSYMS_ALL \
+            CONFIG_OVERLAY_FS CONFIG_TMPFS_XATTR \
+            CONFIG_DEBUG_INFO_BTF CONFIG_DEBUG_INFO_BTF_MODULES; do
+            grep -q "^${opt}=y" .config || {
+              echo "::error::missing ${opt} in .config"
+              grep -n "${opt}" .config || true
+              exit 1
+            }
+          done
+          if grep -q '^CONFIG_KSU_SUSFS' .config; then
+            echo "::error::SUSFS options unexpectedly present in official-KernelSU build"
+            exit 1
+          fi
+          grep -q "^CONFIG_LOCALVERSION=\"${LOCALVERSION_VALUE}\"$" .config
+          test "$(make -s ARCH=arm64 LLVM=1 KERNELRELEASE="${KERNEL_RELEASE}" kernelrelease)" = "${KERNEL_RELEASE}"
+          echo "kernelrelease OK: ${KERNEL_RELEASE}"
+
+      - name: Install UAPI headers
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/common
+          if [ ! -d usr/include ]; then
+            make ARCH=arm64 LLVM=1 headers_install
+          fi
+          test -d usr/include
+
+      - name: Build kernel Image
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/common
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" Image \
+            KERNELRELEASE="${KERNEL_RELEASE}" \
+            KBUILD_BUILD_USER=nobody \
+            KBUILD_BUILD_HOST=android-build
+          ls -lh arch/arm64/boot/Image
+          strings arch/arm64/boot/Image | grep -m1 "Linux version"
+          strings arch/arm64/boot/Image | grep -q "Linux version ${KERNEL_RELEASE} "
+
+      - name: Repack boot.img
+        run: |
+          set -euxo pipefail
+          cd bootwork
+          cp ../ws/common/arch/arm64/boot/Image kernel
+          ./magiskboot repack stock-boot.img "../boot-${BUILD_DATE}-kernelsu-test.img"
+          ls -lh "../boot-${BUILD_DATE}-kernelsu-test.img"
+
+      - name: Package AnyKernel3
+        run: |
+          set -euxo pipefail
+          git init -q ak3
+          git -C ak3 remote add origin "${AK3_REPO}"
+          if ! git -C ak3 fetch -q --depth 1 --no-tags origin "${AK3_COMMIT}"; then
+            git -C ak3 fetch -q --no-tags --depth 200 origin master
+          fi
+          git -C ak3 checkout -q "${AK3_COMMIT}"
+          test "$(git -C ak3 rev-parse HEAD)" = "${AK3_COMMIT}"
+          cp ws/common/arch/arm64/boot/Image ak3/Image
+          cd ak3
+          sed -i 's/^device.name1=.*/device.name1=hummer/' anykernel.sh
+          sed -i 's/^device.name2=.*/device.name2=PKR110/' anykernel.sh
+          sed -i 's/^device.name3=.*/device.name3=/' anykernel.sh
+          sed -i 's/^device.name4=.*/device.name4=/' anykernel.sh
+          sed -i 's/^device.name5=.*/device.name5=/' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/by-name/boot;|' anykernel.sh
+          sed -i 's|^IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=1;|' anykernel.sh
+          sed -i 's/^do.modules=.*/do.modules=0;/' anykernel.sh
+          rm -rf .git
+          zip -r9 "../AK3-${KERNEL_RELEASE}-hummer-kernelsu-test-${BUILD_DATE}.zip" . >/dev/null
+          cd ..
+          ls -lh AK3-*.zip
+
+      - name: Download official KernelSU manager APK
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 --retry-all-errors -o "KernelSU-official-manager.apk" "${KSU_APK_URL}"
+          echo "${KSU_APK_SHA256}  KernelSU-official-manager.apk" | sha256sum -c -
+          ls -lh KernelSU-official-manager.apk
+
+      - name: Write build info
+        env:
+          KSU_REF: ${{ inputs.kernelsu_ref || 'v3.3.1' }}
+        run: |
+          set -euxo pipefail
+          cp ws/common/.config kernel.config
+          {
+            echo "device: ${DEVICE}"
+            echo "lineage_build: ${BUILD_DATE}"
+            echo "manifest: ${MANIFEST_URL}"
+            echo "boot_url: ${BOOT_URL}"
+            echo "boot_sha256: ${BOOT_SHA256:-unknown}"
+            echo "kernel_release: ${KERNEL_RELEASE}"
+            echo "kernel_sha: ${KERNEL_SHA}"
+            echo "modules_sha: ${MODULES_SHA}"
+            echo "devicetrees_sha: ${DEVICETREES_SHA}"
+            echo "root: official KernelSU ${KSU_REF}"
+            echo "susfs: none"
+            echo "toolchain: ${CLANG_REV}"
+            echo "manager_apk_sha256: ${KSU_APK_SHA256}"
+            echo "ak3_commit: ${AK3_COMMIT}"
+          } | tee build-info.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: hummer-kernelsu-test-${{ needs.resolve.outputs.date }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            AK3-*.zip
+            boot-*-kernelsu-test.img
+            KernelSU-official-manager.apk
+            build-info.txt
+            kernel.config
+            bootwork/stock.config
