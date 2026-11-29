@@ -136,6 +136,7 @@ build 任务（约 13–20 分钟）
 
 - **构建时**：`enable_susfs=true` → 官方 `builtin-new` 驱动 + SUSFS v2.4.0 全子项；`false` → 官方 release 驱动，无 SUSFS。
 - **运行时**：SUSFS 功能已经编进内核，管理器里只是开关和规则。用 `ksud susfs status` 看总开关，`ksud susfs features` 看编进去的子功能。
+- **全量 UID 校验**：SUSFS 变体默认开启 `CONFIG_KSU_ENABLE_FULL_UID_CHECKS=y`，sucompat 对每个非 root uid 都显式查 allowlist，不再依赖“seccomp 已关”的隐含前提；无 SUSFS 变体的驱动没有这个选项。
 
 ### 管理器里能做什么
 
