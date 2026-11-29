@@ -203,6 +203,10 @@ jobs:
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           test -L drivers/kernelsu
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig
+          # 6.6.144 still has struct selinux_state but avc_has_perm() no longer takes it.
+          sed -i 's|grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h|grep -q "avc_has_perm(struct selinux_state" $(srctree)/security/selinux/include/avc.h|' \
+            ws/common/KernelSU/kernel/kbuild-config/compat.mk
+          grep -q 'avc_has_perm(struct selinux_state' ws/common/KernelSU/kernel/kbuild-config/compat.mk
 
       - name: Apply SUSFS v2.4.0 (b41077f9)
         env:
