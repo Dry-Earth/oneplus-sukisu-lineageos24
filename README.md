@@ -4,20 +4,34 @@
 [![License: GPL-2.0](https://img.shields.io/badge/License-GPL%202.0-blue.svg)](https://opensource.org/licenses/GPL-2.0)
 [![Android](https://img.shields.io/badge/Android-17-green.svg)](https://www.android.com/)
 
-面向 OnePlus Ace 5 Pro（hummer / PKR110）的自定义内核，基于 LineageOS 24.0 官方内核树构建，Root 方案为官方 SukiSU Nova，可选叠加 SUSFS。
+面向 OnePlus Ace 5 Pro（hummer / PKR110）的自定义内核，基于 LineageOS 24.0 官方内核树构建，Root 方案为官方 **SukiSU Nova**，可选叠加 **SUSFS v2.4.0**。
 
 > [!IMPORTANT]
 > **本内核仅适用于 LineageOS 24.0（Android 17）。** crDroid、ColorOS 等其他系统请勿刷入——底包与 LineageOS 严格对齐。
 
 ---
 
+## 目录
+
+- [项目特性](#-项目特性)
+- [编译规格](#-编译规格)
+- [工作流使用指南](#-工作流使用指南)
+- [SUSFS 使用指南](#-susfs-使用指南)
+- [疑难排查记录](#-疑难排查记录)
+- [刷入指南](#-刷入指南)
+- [常见问题（FAQ）](#-常见问题faq)
+- [版本历史](#-版本历史)
+
+---
+
 ## 📌 项目特性
 
-- **LineageOS 官方底包**：由官方 `build-manifest.xml` 锁定内核 / modules / devicetrees 的精确 commit，与手机当前 nightly 严格对齐；也支持直接填官方 `boot.img` 链接。
+- **LineageOS 官方底包**：由官方 `build-manifest.xml` 锁定内核 / modules / devicetrees 的精确 commit，与手机当前 nightly 严格对齐；也可以直接填官方 `boot.img` 链接。
 - **4K 页面对齐**：采用标准 4KB 内存分页大小（Page Size），保障针对非 16K 环境的深度兼容性。
-- **Root 方案（SukiSU Nova）**：直接编译官方 [SukiSU-Nova/SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) 驱动，管理器固定使用官方最新 release 的 `arm64-v8a` APK（签名证书 `0x35c / 947ae944...`），内核与管理器天然配套。
-- **隐蔽增强（SUSFS，可选）**：开关控制。开启时使用官方 `builtin-new` 驱动 + SUSFS v2.4.0 Inline 钩子，全部子功能可用；关闭时用官方 release 驱动，不引入任何 SUSFS 代码。
+- **Root 方案（SukiSU Nova）**：直接编译官方 [SukiSU-Nova/SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) 驱动；管理器固定使用官方最新 release 的 `arm64-v8a` APK（签名证书 `0x35c / 947ae944...`），内核与管理器天然配套。
+- **隐蔽增强（SUSFS，可选）**：开关控制。开启时使用官方 `builtin-new` 驱动 + SUSFS v2.4.0 Inline 钩子；关闭时用官方 release 驱动，不引入任何 SUSFS 代码。
 - **规范的内核标识**：版本串格式与官方构建一致（如 `6.6.144-4k-g01ee97578159`，`nobody@android-build`），每次构建按 manifest 的 kernel commit 自动生成。
+- **真机验证**：`6.6.144-4k-g01ee97578159`（20261127）已实测 root、模块 WebUI、SUSFS v2.4.0、重启持久性全部正常。
 
 ---
 
@@ -32,100 +46,369 @@
 | **工具链** | AOSP clang r596125（`clang version 22.0.2`） |
 | **Root 驱动** | SukiSU Nova 官方仓库（SUSFS 关：release tag；SUSFS 开：`builtin-new`） |
 | **SUSFS** | v2.4.0（可选，`gki-android15-6.6` @ `b41077f9`） |
-| **管理器** | 官方最新 release 的 `arm64-v8a` APK（构建时自动解析 + SHA-256 校验） |
+| **管理器** | 官方最新 release 的 `arm64-v8a` APK（构建时解析 + `digest` 校验） |
+| **打包** | magiskboot 重打包 boot.img + AnyKernel3 zip |
 
 ---
 
-## 🤖 自动编译（GitHub Actions）
+## 🤖 工作流使用指南
 
-仓库里只有配置和 workflow；内核源码在 workflow 运行时按官方 `build-manifest.xml` 现拉。
+仓库里只有配置和 workflow；内核源码在构建时按官方 `build-manifest.xml` 现拉。主工作流只有一条：**`.github/workflows/build.yml`**（`Build hummer kernel (LineageOS 24 + SukiSU Nova)`）。
 
-### 全自动模式
+### 触发方式
 
-每天 04:23 UTC 自动检查 `download.lineageos.org` 上 hummer 的最新 24.0 nightly。发现新构建就自动：
-
-1. 下载 `build-manifest.xml`，解析 kernel / modules / devicetrees 的精确 commit；
-2. 同时解析 SukiSU Nova 最新 release，拿到 `arm64-v8a` 管理器 APK 和它的 SHA-256；
-3. 下载同一次构建的官方 `boot.img`，用 `magiskboot` 解包 + `extract-ikconfig` 提取真实 `.config`（`DEBUG_INFO_BTF` 也在里面）；
-4. 集成 SukiSU Nova 驱动；开启 SUSFS 时再打 SUSFS v2.4.0 补丁；
-5. 用官方 AOSP clang r596125 编译 `Image`；
-6. 打包 `AK3-*.zip` + `boot-*.img` + 管理器 APK，发布 Release。
-
-同一日期 + 同变体的 Release 已存在会自动跳过；需要重编就手动跑并勾 `force`。
-
-默认变体是 **SukiSU Nova + SUSFS**（`enable_susfs=true`）。关掉 SUSFS 会产出 `-sukisu` 变体，两个变体的 tag 与资产互不覆盖。
-
-### 手动模式
-
-Actions → **Build hummer kernel (LineageOS 24 + SukiSU Nova)** → Run workflow。
-
-| 输入 | 说明 |
+| 方式 | 说明 |
 | --- | --- |
-| `build_date` | 例如 `20261127`；留空 = 最新 24.0 nightly |
-| `manifest_url` | 直接贴 `.../full/hummer/20261127/build-manifest.xml`，优先于 `build_date` |
-| `boot_img_url` | 直接贴官方 `.../boot.img`，优先于上面两项；脚本会反推 manifest 和日期 |
-| `enable_susfs` | 是否集成 SUSFS v2.4.0（默认开） |
-| `sukisu_ref` | SukiSU 分支/标签；默认 `latest` 自动跟随官方最新 release。开启 SUSFS 时强制用 `builtin-new` |
-| `susfs_commit` | 默认 `b41077f9...`（SUSFS v2.4.0 + 修复） |
-| `publish_release` | 是否创建 Release |
-| `force` | 已存在 Release 也重编 |
+| **定时** | 每天 `04:23 UTC`（北京时间 `12:23`）检查最新 24.0 nightly，有新版本就自动编、自动发 Release |
+| **手动** | Actions → `Build hummer kernel (LineageOS 24 + SukiSU Nova)` → Run workflow |
 
-### 关键点
+### 手动输入
 
-- **内核 commit 来自 manifest**，不是“分支最新”；源码、版本串、官方模块三者不会错位。
-- **配置每次都从官方 boot.img 提取**；上游 v1 曾因缺 BTF 卡一加 logo，现已用 BTF + pahole 修复。
-- 编译时显式传 `KERNELRELEASE`，避免 dirty 树让版本串多出 `+`；版本串必须和手机 `uname -r` 一致。
-- 只编 `Image`，`vendor_dlkm` / `system_dlkm` 原厂模块不动，靠同 commit + 同 config 保证 vermagic / MODVERSIONS CRC 匹配。
-- `device.config` 仅作为旧版参考；CI 不再用它当基线。
-- 第三方源码全部钉死到 commit；管理器 APK 用 GitHub release 的 `digest` 校验；`actions/checkout` 不持久化凭据。
-- 定时 workflow 在公开仓库连续 60 天无活动时可能被 GitHub 暂停，届时手动 Run 一次即可恢复。
-- 如果上游改了 `fs/` 相关代码导致 SUSFS 补丁 hunk 冲突，workflow 会在 `patch` 步骤直接失败，不会产出半成品。
+| 输入 | 默认 | 说明 |
+| --- | --- | --- |
+| `build_date` | 空 | 例如 `20261127`；留空 = 最新 24.0 nightly |
+| `manifest_url` | 空 | 直接贴 `.../full/hummer/20261127/build-manifest.xml`，优先于 `build_date` |
+| `boot_img_url` | 空 | 直接贴官方 `.../boot.img`，优先于上面两项；会自动反推 manifest 和日期 |
+| `enable_susfs` | `true` | 是否集成 SUSFS v2.4.0 |
+| `sukisu_ref` | `latest` | SukiSU 分支/标签；`latest` 跟随官方最新 release。开启 SUSFS 时强制用 `builtin-new` |
+| `susfs_commit` | `b41077f9...` | SUSFS 补丁 commit（`gki-android15-6.6`） |
+| `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
+| `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
 
-### SUSFS × WebView 说明
+### 构建流程
 
-SUSFS 的 50 补丁会把 `selinux_setprocattr()` 整体替换成自己的实现，并在 `current` 写入时对 **所有 app uid（≥10000）** 生效。WebView 的沙箱渲染进程（`isolated_app`，uid 9900x）在 `webview_zygote` 里正是通过 `setcon` 切上下文，一旦被 SUSFS 拒绝就返回 `EINVAL`，渲染进程直接 abort，模块 WebUI 就白屏。
+```
+resolve 任务（约 10 秒）
+ ├─ 解析 LineageOS nightly / manifest / boot.img
+ ├─ 解析 kernel / modules / devicetrees 的精确 commit
+ ├─ 解析 SukiSU Nova 最新 release（tag + arm64 APK + sha256 digest）
+ └─ 检查同 tag 的 Release 是否存在（存在则跳过）
 
-workflow 在打补丁后会自动做两处修正：
+build 任务（约 13–20 分钟）
+ ├─ 释放磁盘 / 安装依赖 / 恢复或下载 clang r596125
+ ├─ 按 commit 检出 kernel、modules、devicetrees（去掉 .git，避免版本串多 "+"）
+ ├─ 克隆 SukiSU Nova 驱动并软链到 drivers/kernelsu
+ ├─ [SUSFS] 拉 susfs4ksu 补丁 → 打 50 补丁 → 应用两处修复（见下文）
+ ├─ 下载官方 boot.img（带 sha256 校验）
+ ├─ 用 magiskboot 解包 + extract-ikconfig 提取真实 .config（含 BTF）
+ ├─ 合并 config/hummer_sukisu[_susfs].config → olddefconfig
+ ├─ 校验关键 CONFIG 和 KERNELRELEASE
+ ├─ headers_install + 编译 Image
+ ├─ magiskboot 重打包 boot.img + 打包 AnyKernel3
+ ├─ 下载并校验官方管理器 APK
+ ├─ 写 build-info.txt / kernel.config
+ ├─ 上传 artifact
+ └─ 发布 Release（定时任务或 publish_release=true）
+```
 
-1. `susfs_is_sus_type_rcu()` 之前只比较哈希桶、不比较 type 值，任何哈希碰撞都会把普通类型误判成“敏感类型”；
-2. 当 SUSFS 对 app 的 `setcon` 返回 `EINVAL` 时，回退到内核原生 `selinux_setprocattr()`；SELinux 策略仍会照常做 `dyntransition` 检查，不会放开越权转换。
+### 产物与命名
 
-日志里能看到 `susfs: setprocattr EINVAL fallback uid=... ctx='...'` 就说明命中了这个回退。
+| 产物 | 命名 |
+| --- | --- |
+| boot.img | `boot-<日期>-sukisu-susfs.img` / `boot-<日期>-sukisu.img` |
+| AnyKernel3 | `AK3-<内核版本串>-hummer-<变体>-<日期>.zip` |
+| 管理器 | `SukiSU-Nova-manager.apk` |
+| 元数据 | `build-info.txt`、`kernel.config`、`stock.config` |
+| Actions artifact | `hummer-<变体>-<日期>` |
+| Release tag | `lineage-24.0-<日期>-hummer-<变体>` |
+
+变体只有两种：`sukisu-susfs`（默认）和 `sukisu`（关 SUSFS）。两者 tag 不同，互不覆盖。
+
+### 什么时候跳过 / 什么时候发布
+
+- `resolve` 阶段发现同 tag 的 Release 已存在且 `force=false` → **整个构建跳过**，不重复编译。
+- 定时任务：`github.event_name == 'schedule'` → 成功后**一定发布**。
+- 手动任务：`publish_release=true` 才发布；填 `false` 只上传 artifact，适合验证构建。
+- 编译失败不会产生 Release。
 
 ### 更新策略
 
-- **LineageOS 更新**：不用改任何 pin。定时任务从新的 `build-manifest.xml` 解析 kernel / modules / devicetrees 的 SHA，版本串和官方 config 自动跟随。手机先 OTA 到同一 nightly。
-- **SukiSU Nova 更新**：管理器 APK 自动跟随官方最新 release；驱动按 `sukisu_ref`（默认 release tag / SUSFS 为 `builtin-new`）。只有上游换了管理器签名 key 才需要改内核里的证书校验值并重编。
-- **SUSFS / AnyKernel3 / Magisk 更新**：改对应的 commit / sha256。SUSFS 补丁和 kernel 版本强相关，建议先跑一次验证再发。
-- pin 的目的不是“永不更新”，而是让每次构建用哪份代码可复现、可审计；更新是显式动作，不会被上游悄悄带走。
+- **LineageOS 更新**：不用改任何 pin，manifest 换了就自动跟随。手机先 OTA 到同一 nightly。
+- **SukiSU Nova 更新**：管理器自动跟随官方最新 release；驱动按 `sukisu_ref`。管理器只是版本升级、签名没变时旧内核仍可用。
+- **SUSFS / AnyKernel3 / Magisk**：改对应 commit / sha256。SUSFS 与内核版本强相关，建议先验证再发。
+- 所有第三方源码都钉到 commit，下载的 APK 校验 sha256；`actions/checkout` 不持久化凭据。
+
+---
+
+## 🛡️ SUSFS 使用指南
+
+### 开 / 关 SUSFS
+
+- **构建时**：`enable_susfs=true` → 官方 `builtin-new` 驱动 + SUSFS v2.4.0 全子项；`false` → 官方 release 驱动，无 SUSFS。
+- **运行时**：SUSFS 功能已经编进内核，管理器里只是开关和规则。用 `ksud susfs status` 看总开关，`ksud susfs features` 看编进去的子功能。
+
+### 管理器里能做什么
+
+SukiSU 管理器的 SUSFS 页面（设置 → **拓展功能**，不同版本位置可能略有差异）提供可视化开关和规则管理：SUS_PATH、SUS_MOUNT、SUS_KSTAT、SPOOF_UNAME、SUS_MAP、OPEN_REDIRECT、SPOOF_CMDLINE 等。管理器的配置会持久化，重启后保留。
+
+如果找不到页面，先用命令行确认内核侧：
+
+```bash
+adb root
+adb shell /data/adb/ksu/bin/ksud susfs status       # true
+adb shell /data/adb/ksu/bin/ksud susfs version      # v2.4.0
+adb shell /data/adb/ksu/bin/ksud susfs implementation  # builtin
+```
+
+### 命令行速查
+
+```bash
+K=/data/adb/ksu/bin/ksud
+
+$K susfs status                     # 总开关
+$K susfs version                    # v2.4.0
+$K susfs variant                    # GKI
+$K susfs features                   # 列出编译进内核的子功能
+
+$K susfs add-sus-path /path         # 隐藏路径（对 uid >= 10000 的进程）
+$K susfs set-sus-path-uid-filter "com.a,com.b"   # 只对这些包生效
+$K susfs add-sus-map <...>          # 隐藏内存映射
+$K susfs add-sus-kstat <...>        # 伪造文件 stat
+$K susfs add-open-redirect <...>    # open 重定向
+$K susfs set-uname <release> <version>           # 伪造 uname
+$K susfs set-cmdline-or-bootconfig <file>        # 伪造 /proc/bootconfig
+$K susfs hide-sus-mnts-for-non-su-procs 1        # 对非 su 进程隐藏挂载
+$K susfs enable-log 0|1                          # SUSFS 内核日志
+$K susfs config list | set | remove | clear | reset   # 持久化配置
+$K susfs module install|remove|status            # 开机自动应用的模块
+```
+
+> `add-*` / `set-uname` 这类是**运行时规则**，重启后清空；需要开机自动生效时用 `config set` + `module install`，或在管理器里配置。
+
+### 验证 SUSFS 真的在工作
+
+**1. 版本与功能**
+
+```bash
+adb shell /data/adb/ksu/bin/ksud susfs version        # v2.4.0
+adb shell /data/adb/ksu/bin/ksud susfs features       # 10 项
+```
+
+**2. SUS_PATH 隐藏（本次实测方法）**
+
+```bash
+adb root
+adb shell "echo secret > /data/user/0/com.sukisu.nova/probe.txt"
+adb shell "chown 10215:10215 /data/user/0/com.sukisu.nova/probe.txt"
+adb shell "/data/adb/ksu/bin/ksud susfs add-sus-path /data/user/0/com.sukisu.nova/probe.txt"
+
+# root 能看
+adb shell cat /data/user/0/com.sukisu.nova/probe.txt
+
+# app uid 看不到（No such file or directory）
+adb shell "/data/adb/ksu/bin/busybox setuidgid 10215 cat /data/user/0/com.sukisu.nova/probe.txt"
+
+adb shell "rm -f /data/user/0/com.sukisu.nova/probe.txt"
+```
+
+**3. uname 伪装**
+
+```bash
+adb shell "/data/adb/ksu/bin/ksud susfs set-uname '6.6.144-test' '#1 SMP test'"
+adb shell uname -r        # 6.6.144-test
+# 恢复
+adb shell "/data/adb/ksu/bin/ksud susfs set-uname '6.6.144-4k-g01ee97578159' '#1 SMP PREEMPT Sun Nov 29 05:36:01 UTC 2026'"
+```
+
+**4. 内核日志**
+
+```bash
+adb logcat -b kernel -d | grep -i susfs
+# 能看到 susfs_show_version / CMD_SUSFS_ADD_SUS_PATH -> ret: 0 等
+```
+
+### 注意事项
+
+- `set-uname` 会**影响所有进程**（包括 root shell），验证完记得恢复，否则版本串会一直不对。
+- `SUS_PATH` 只对 `uid >= 10000` 的进程隐藏；`shell`（2000）和 root 仍然可见，这是设计行为，便于排查。
+- 过度隐藏（例如把 `/data/adb`、管理器自身路径加进 SUS_PATH）可能导致模块 WebUI、管理器功能异常，规则从最小开始加。
+- SUSFS 的 50 补丁会替换 SELinux 的 `setprocattr`，和 WebView 有已知冲突，本仓库已在构建时打好修复（见下一节）。
+
+---
+
+## 🧪 疑难排查记录
+
+这一节记录迁移到 SukiSU + SUSFS 过程中真实踩过的问题，方便以后对照日志排查。
+
+### 1. 模块 WebUI 白屏（SUSFS 开启后）
+
+**现象**
+
+- 不开 SUSFS 的 SukiSU 内核：模块 WebUI 正常。
+- 开 SUSFS 后：管理器能打开、root 授权正常，但点开任意模块 WebUI 是纯白屏。
+- 不是 WebUI 资源缺失，也不是管理器包名/签名问题。
+
+**排查过程**
+
+1. `adb shell dumpsys activity activities` 确认 WebUI Activity 已启动，intent 是 `ksu://webui?id=...&token=...`，root 也授权成功（`allow root for: 10215`）。
+2. `adb logcat` 过滤 `SuFilePathHandler` / `avc: denied` / `WebView`，发现 WebUI 打开瞬间出现：
+
+   ```
+   E/SELinux ( 8382): selinux_android_setcontext: Error setting context for app with
+       uid 99002, seinfo default:targetSdkVersion=36:partition=product:complete: Invalid argument
+   F/webview_zygote( 8382): JNI FatalError called: ...
+   ```
+
+   即 WebView 的沙箱渲染进程（`isolated_app`，uid 9900x）在 `webview_zygote` 里 `setcon` 失败（`EINVAL`），渲染进程直接 abort → 白屏。
+3. 对比两个内核的 `.config`：无 SUSFS 版是官方 `main` 驱动；SUSFS 版是 `builtin-new` + `CONFIG_KSU_SUSFS_INLINE_HOOK=y`。
+4. 读 SUSFS 补丁源码，定位到 `security/selinux/hooks.c` 里的 `handle_selinux_setprocattr()`：它对**所有 uid >= 10000** 的 `current` 写入都改走 `susfs_selinux_setprocattr()`。
+5. 读 `susfs_security_context_to_sid()` 的重复实现，发现类型查找里调用 `susfs_is_sus_type_rcu()`：
+
+   ```c
+   bool susfs_is_sus_type_rcu(u32 type_value) {
+       struct st_susfs_sus_type_hlist *entry = NULL;
+       hash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {
+           return true;      // ← 只比哈希桶，从来没比 type_value
+       }
+       return false;
+   }
+   ```
+
+**根因**
+
+`SUS_TYPE_HLIST` 里存了 `ksu`、`ksu_file` 这些动态创建的 type。`hash_for_each_possible_rcu()` 会把**同一个哈希桶里的任意 entry**都遍历出来，而这个函数直接 `return true`，没有比较 key。于是只要 `isolated_app` 的 type 值和某个敏感 type 撞桶，它就被误判成“敏感类型”，`susfs_security_context_to_sid()` 返回 `-EINVAL`，`setcon` 失败，渲染进程 abort。
+
+这也解释了为什么行为是**确定性的**：type 值由策略决定，每次开机都一样。
+
+**修复**
+
+构建时自动打两处补丁（`build.yml` 的 `Fix SUSFS setprocattr...` 步骤）：
+
+1. `susfs_is_sus_type_rcu()` 增加真实比较：
+
+   ```c
+   struct st_susfs_sus_type_hlist {
+       struct hlist_node node;
+       u32 type_value;          // 新增
+   };
+
+   hash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {
+       if (entry->type_value == type_value)
+           return true;
+   }
+   ```
+
+2. 兜底：SUSFS 路径对普通 app 的 `setcon` 返回 `EINVAL` 时，回退到内核原生 `selinux_setprocattr()`，并打一条可检索的日志：
+
+   ```c
+   ret = susfs_selinux_setprocattr(name, value, size);
+   if (ret != -EINVAL)
+       return ret;
+   pr_info_ratelimited("susfs: setprocattr EINVAL fallback uid=%u ctx='%.*s'\n", ...);
+   return selinux_setprocattr(name, value, size);
+   ```
+
+   回退不会放开越权转换：SELinux 仍会检查 `PROCESS__DYNTRANSITION`。
+
+**验证**
+
+- `boot.img` 里能搜到 `setprocattr EINVAL fallback` 字符串（确认补丁进了编译产物）。
+- 刷入后 `webview_zygote` 与 `sandboxed_process0`（uid 99000）存活，`selinux_android_setcontext` 错误 0 条。
+- **`EINVAL fallback` 命中 0 次** → 说明第 1 个修复（哈希比较）已经把问题从根上解决，回退只是保险。
+- 截图确认 WebUI 完整渲染；重启后复测仍然正常。
+
+**经验**
+
+- WebView 白屏优先看 `selinux_android_setcontext` 和 `webview_zygote`，不要先怀疑 WebUI 资源或管理器签名。
+- SUSFS 的 `setprocattr` 替换是对**所有 app uid** 生效的，影响面比想象大。
+- 判断“是不是 SUSFS 引起”的最快方法是编一版 `enable_susfs=false` 对比。
+
+### 2. 构建期踩过的坑
+
+| 问题 | 现象 | 处理 |
+| --- | --- | --- |
+| Make 里塞括号 | `compat.mk: invalid syntax in conditional` | `$(shell grep -q "avc_has_perm(struct selinux_state" ...)` 里的 `(` 会被 Make 当成函数括号；改成不含括号的探测串 |
+| 6.6.144 的 SELinux 探测 | `struct selinux_state` 还在，但 `avc_has_perm()` 已不再接收它 | 探测点改为 `avc_has_perm(struct selinux_state`（`security/selinux/include/avc.h`） |
+| SUSFS 补丁 hunk 冲突 | `patch` 步骤直接失败 | patch 步骤 `set -e`，失败即停，不会产出半成品；升级内核时先跑一次验证 |
+| 版本串多 `+` | `uname -r` 和官方不一致，模块 vermagic 不匹配 | 检出后 `rm -rf .git`，并显式传 `KERNELRELEASE` |
+| 缺 BTF | 卡一加 logo | 配置必须从官方 `boot.img` 提取，不能用仓库里的 `device.config` |
+
+### 3. 启动日志里的 `pmic_arb_wait_for_done` WARN
+
+```
+spmi spmi-0: pmic_arb_wait_for_done: 0xd 0x104: transaction failed (0x3)
+WARNING: CPU: 6 PID: 81 at drivers/spmi/spmi-pmic-arb.c:312
+pmic-spmi: probe of 0-0d failed with error -5
+```
+
+- **含义**：设备树里的 `qcom,spmi-pmic` 节点（SPMI 从地址 0x04 / 0x0d）没有响应，通用驱动读 revision 超时后打 `WARN`，probe 返回 `-EIO`。
+- **来源**：`spmi_pmic_arb` / `qcom_spmi_pmic` 是 `vendor_dlkm` 里的原厂模块，我们只编译 `Image`，没动它们；`.config` 也来自官方 `boot.img`（`CONFIG_MFD_SPMI_PMIC=m`）。官方 stock boot 同样会打印。
+- **影响**：无。充电、电量、温度、振动等走 `qti_pmic_glink` / `qcom_spmi_adc5_gen3` 等驱动，功能正常；副作用只是内核被标记 `Tainted: G W`。
+- **处理**：忽略。不建议为消掉它去关 `CONFIG_MFD_SPMI_PMIC` 或删 DT 节点。
 
 ---
 
 ## 📦 刷入指南
 
 > [!WARNING]
-> 刷入第三方内核具有一定风险。在执行任何刷写操作前，请务必备份当前设备的 `boot` 分区镜像。
-> 刷入前请核对：设置 → 关于手机 → 内核版本应以 `6.6.144-4k` 开头，并且与当前 ROM 的 `uname -r` 一致；具体版本串以对应 Release 说明为准。
+> 刷入第三方内核有风险。刷前务必备份当前 `boot` 分区；确认手机已 OTA 到与 Release 对应的 nightly。
 
-### 方式一：通过 Kernel Flasher / ReKernelFlasher（推荐）
+### 方式一：Kernel Flasher / ReKernelFlasher（推荐）
 
-1. 在 [Releases](../../releases) 页面下载最新构建的 `AK3-*.zip` 刷机包。
-2. 打开具备 Root 权限的内核刷写工具，选取下载的 zip 刷机包进行刷入并重启设备。
+1. 在 [Releases](../../releases) 下载 `AK3-*.zip`。
+2. 用具备 Root 权限的内核刷写工具选择该 zip，刷入后重启。
 
-### 方式二：通过 Recovery
+### 方式二：Recovery
 
-1. 设备重启至支持的三方 Recovery 界面。
-2. 选择下载的 `AK3-*.zip` 刷入并重启设备。
+1. 重启到支持的三方 Recovery。
+2. 刷入 `AK3-*.zip` 并重启。
+
+### 方式三：fastboot
+
+```bash
+adb reboot bootloader
+fastboot flash boot boot-<日期>-sukisu-susfs.img
+fastboot reboot
+```
+
+首次刷入如果 AVB 报错，补一次：
+
+```bash
+fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
+```
 
 ### 管理器（必读）
 
-内核按 **SukiSU Nova 官方管理器 APK** 的签名校验，请从对应 Release 一并下载 `SukiSU-Nova-manager.apk` 安装。**不要单独升级管理器版本**；等下一次内核构建一起更新，避免签名或包名变化导致内核不识别。
+内核按 **SukiSU Nova 官方管理器 APK** 的签名校验（`0x35c / 947ae944...`）。请从对应 Release 下载 `SukiSU-Nova-manager.apk` 安装，不要单独升级管理器；等下一次内核构建一起更新。
+
+### 回滚
+
+```bash
+adb reboot bootloader
+fastboot flash boot <官方同版本 boot.img>
+fastboot reboot
+```
+
+---
+
+## ❓ 常见问题（FAQ）
+
+**Q：为什么定时任务没有发新 Release？**
+A：两种情况：1）LineageOS 当天没出新 nightly；2）该日期 + 变体的 Release 已存在（自动跳过）。想强制重编，手动跑并勾 `force`。
+
+**Q：只想更新 SUSFS / 管理器，不想等新 nightly？**
+A：手动 Run，`build_date` 填当前日期，勾 `force=true`，会重编并覆盖同 tag 的资产。
+
+**Q：能同时编 SUSFS 和无 SUSFS 两版吗？**
+A：定时任务只编 SUSFS 版。需要无 SUSFS 版时手动跑一次，把 `enable_susfs` 关掉即可（tag 是 `-sukisu`）。
+
+**Q：`adb root` 提示 ADB Root 被系统设置禁用？**
+A：开发者选项里打开 “Rooted debugging / ADB Root”，之后 `adb root` 即可。
+
+**Q：SUSFS 页面找不到？**
+A：先在管理器里找“拓展功能 / SUSFS”，或用 `ksud susfs status` 确认内核侧已启用（`true`）。
+
+**Q：刷完 WebUI 白屏？**
+A：先确认刷的是带修复的版本（boot.img 里能搜到 `setprocattr EINVAL fallback`），再抓 `logcat` 看 `selinux_android_setcontext`。如果还有问题，参考上面的排查记录。
+
+**Q：定时 workflow 会自己停吗？**
+A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 Run 一次即可恢复。
 
 ---
 
 ## 📝 版本历史
 
-- **2026-11-29（SukiSU 迁移）**：主 workflow 从 FinaSU 切换到官方 SukiSU Nova；管理器固定官方 release APK；SUSFS 改为可选开关；支持 `boot_img_url` 输入；修复 SUSFS `setprocattr` 导致 WebView/WebUI 白屏（`isolated_app` 收到 `EINVAL`）。
+- **2026-11-29（SukiSU 迁移 / 首个正式 Release）**：主 workflow 从 FinaSU 切换到官方 SukiSU Nova；管理器固定官方 release APK；SUSFS 改为可选开关；支持 `boot_img_url`；修复 SUSFS `setprocattr` 导致 WebView/WebUI 白屏（`isolated_app` 收到 `EINVAL`）。真机验证 root / WebUI / SUSFS / 重启持久性全部通过。
 - **2026-11-29**：SUSFS 更新到 `b41077f9`，修复 `sus_path` 对 isolated process 的错误逻辑。
 - **2026-11-28**：workflow 改为从官方 `build-manifest.xml` 自动解析 kernel / modules / devicetrees commit，并从官方 `boot.img` 提取配置；支持每日定时构建与自动 Release。
 - **finasu-v1.7.0（2026-11-23）**：底包由 crDroid 内核树换为 LineageOS 24 内核树；KernelSU 官方版换为 FinaSU v1.7.0 内置 + SUSFS Inline；SUSFS v2.3.0 升至 v2.4.0。（已停更）
