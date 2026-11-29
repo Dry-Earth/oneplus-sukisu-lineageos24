@@ -1,6 +1,6 @@
 # SukiSU Nova + SUSFS v2.4.0 diagnostic build
 #
-# Driver: SukiSU builtin branch (CONFIG_KSU_SUSFS / INLINE_HOOK)
+# Driver: SukiSU builtin-new branch (CONFIG_KSU_SUSFS / INLINE_HOOK)
 # SUSFS: susfs4ksu gki-android15-6.6 @ b41077f9 (isolated-process fix)
 # Manager: SukiSU_Nova_v3.0.0_35000-release.apk
 #
@@ -22,7 +22,7 @@ on:
       sukisu_ref:
         description: "SukiSU 分支/tag（SUSFS 用 builtin）"
         required: false
-        default: "builtin"
+        default: "builtin-new"
 
 permissions:
   contents: read
@@ -44,10 +44,10 @@ env:
   MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
   AK3_REPO: https://github.com/osm0sis/AnyKernel3.git
   AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
-  SUKISU_REPO_URL: https://git.zako.shirkneko.top:20004/shirkneko/SukiSU
-  SUKISU_API_URL: https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU
-  SUKISU_APK_URL: https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/releases/download/v3.0.0/SukiSU_Nova_v3.0.0_35000-release.apk
-  SUKISU_APK_SHA256: 01e24cd8dd07a9bcec24f1561ce862656e9d6f10858388e1ce1973f331aa9cb6
+  SUKISU_REPO_URL: https://github.com/SukiSU-Nova/SukiSU-Nova
+  SUKISU_API_URL: https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova
+  SUKISU_APK_URL: https://github.com/SukiSU-Nova/SukiSU-Nova/releases/download/v3.0.0/SukiSU_Nova_v3.0.0_35000-arm64-v8a-release.apk
+  SUKISU_APK_SHA256: 1202adb835a64d8b3df703da7884a2966f8728c131cffb29fb5f48d31d81ac85
 
 jobs:
   resolve:
@@ -189,7 +189,7 @@ jobs:
 
       - name: Integrate SukiSU Nova builtin driver
         env:
-          SUKISU_REF: ${{ inputs.sukisu_ref || 'builtin' }}
+          SUKISU_REF: ${{ inputs.sukisu_ref || 'builtin-new' }}
         run: |
           set -euxo pipefail
           export GIT_SSL_NO_VERIFY=true
@@ -203,10 +203,6 @@ jobs:
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           test -L drivers/kernelsu
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig
-          # 6.6.144 still has struct selinux_state but avc_has_perm() no longer takes it.
-          sed -i 's|grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h|grep -q "avc_has_perm(struct selinux_state" $(srctree)/security/selinux/include/avc.h|' \
-            KernelSU/kernel/kbuild-config/compat.mk
-          grep -q 'avc_has_perm(struct selinux_state' KernelSU/kernel/kbuild-config/compat.mk
 
       - name: Apply SUSFS v2.4.0 (b41077f9)
         env:
@@ -407,7 +403,7 @@ jobs:
 
       - name: Write build info
         env:
-          SUKISU_REF: ${{ inputs.sukisu_ref || 'builtin' }}
+          SUKISU_REF: ${{ inputs.sukisu_ref || 'builtin-new' }}
         run: |
           set -euxo pipefail
           cp ws/common/.config kernel.config
