@@ -225,6 +225,88 @@ jobs:
           test -e fs/susfs.c
           grep -m1 'SUSFS_VERSION' include/linux/susfs.h
 
+      - name: Fix SUSFS setprocattr so app and WebView setcon keep working
+        # SUSFS replaces selinux_setprocattr() with its own copy for every
+        # app-uid "current" write.  WebView's sandboxed renderer (isolated_app,
+        # uid 9900x) does exactly that in webview_zygote and gets -EINVAL,
+        # which aborts the renderer and leaves module WebUI blank.
+        #
+        # Two fixes:
+        #  1) susfs_is_sus_type_rcu() only compared hash buckets, never the
+        #     type value, so any collision made a normal type look "suspicious".
+        #  2) Fall back to the stock selinux_setprocattr() when the SUSFS copy
+        #     rejects an app context; policy still enforces the transition.
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import re
+
+          def sub_once(path, pattern, repl, what):
+              src = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+              new, n = re.subn(pattern, lambda m: repl, src, count=1, flags=re.S)
+              assert n == 1, f"{what}: pattern not found in {path}"
+              open(path, "w", encoding="utf-8", errors="surrogateescape", newline="").write(new)
+
+          susfs = "ws/common/fs/susfs.c"
+          sub_once(
+              susfs,
+              r"struct st_susfs_sus_type_hlist \{\n\tstruct hlist_node\s+node;\n\};",
+              "struct st_susfs_sus_type_hlist {\n"
+              "\tstruct hlist_node                       node;\n"
+              "\tu32                                     type_value;\n"
+              "};",
+              "sus type struct",
+          )
+          sub_once(
+              susfs,
+              r"\thash_add_rcu\(SUS_TYPE_HLIST, &new_entry->node, type_value\);",
+              "\tnew_entry->type_value = type_value;\n"
+              "\thash_add_rcu(SUS_TYPE_HLIST, &new_entry->node, type_value);",
+              "sus type store",
+          )
+          sub_once(
+              susfs,
+              r"bool susfs_is_sus_type_rcu\(u32 type_value\) \{\n"
+              r"\tstruct st_susfs_sus_type_hlist \*entry = NULL;\n\n"
+              r"\thash_for_each_possible_rcu\(SUS_TYPE_HLIST, entry, node, type_value\) \{\n"
+              r"\t\treturn true;\n\t\}\n\treturn false;\n\}",
+              "bool susfs_is_sus_type_rcu(u32 type_value)\n"
+              "{\n"
+              "\tstruct st_susfs_sus_type_hlist *entry = NULL;\n\n"
+              "\thash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {\n"
+              "\t\tif (entry->type_value == type_value)\n"
+              "\t\t\treturn true;\n"
+              "\t}\n"
+              "\treturn false;\n"
+              "}",
+              "sus type compare",
+          )
+
+          hooks = "ws/common/security/selinux/hooks.c"
+          sub_once(
+              hooks,
+              r"static int handle_selinux_setprocattr\(const char \*name, void \*value, size_t size\)\n\{.*?\n\}",
+              "static int handle_selinux_setprocattr(const char *name, void *value, size_t size)\n"
+              "{\n"
+              "\tint ret;\n\n"
+              "\tif (likely(!strcmp(name, \"current\") &&\n"
+              "\t\t   current_uid().val >= 10000 &&\n"
+              "\t\t   ksu_selinux_hide_running)) {\n"
+              "\t\tret = susfs_selinux_setprocattr(name, value, size);\n"
+              "\t\tif (ret != -EINVAL)\n"
+              "\t\t\treturn ret;\n"
+              "\t\tpr_info_ratelimited(\"susfs: setprocattr EINVAL fallback uid=%u ctx='%.*s'\\n\",\n"
+              "\t\t\t\t    current_uid().val, (int)size, (char *)value);\n"
+              "\t}\n"
+              "\treturn selinux_setprocattr(name, value, size);\n"
+              "}",
+              "setprocattr hook",
+          )
+          print("SUSFS setprocattr patches applied")
+          PY
+          grep -n 'type_value == type_value' ws/common/fs/susfs.c
+          grep -n 'setprocattr EINVAL fallback' ws/common/security/selinux/hooks.c
+
       - name: Download official boot.img
         run: |
           set -euxo pipefail
