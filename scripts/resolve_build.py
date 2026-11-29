@@ -26,7 +26,7 @@ MIRROR = "https://mirrorbits.lineageos.org/full"
 USTC_MIRROR = "https://mirrors.ustc.edu.cn/lineageos/full"
 API = "https://download.lineageos.org/api/v2/devices/{device}/builds"
 KERNEL_PROJECT = "LineageOS/android_kernel_oneplus_sm8750"
-USER_AGENT = "hummer-finasu-ci/1.0"
+USER_AGENT = "hummer-sukisu-ci/1.0"
 
 
 def fetch(url: str) -> bytes:
@@ -110,17 +110,48 @@ def parse_manifest(data: bytes) -> tuple[str, str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest-url", default=os.environ.get("MANIFEST_URL", ""))
+    parser.add_argument("--boot-img-url", default=os.environ.get("BOOT_IMG_URL", ""))
     parser.add_argument("--build-date", default=os.environ.get("BUILD_DATE", ""))
     parser.add_argument("--device", default=os.environ.get("DEVICE", DEVICE))
     parser.add_argument("--version", default=os.environ.get("LOS_VERSION", LOS_VERSION))
+    parser.add_argument("--susfs", default=os.environ.get("ENABLE_SUSFS", "true"))
     parser.add_argument("--out", default=os.environ.get("GITHUB_OUTPUT", ""))
     args = parser.parse_args()
 
     device = args.device
     version = args.version
     boot_sha = ""
+    susfs = str(args.susfs).strip().lower() in ("1", "true", "yes", "on")
+    variant = "sukisu-susfs" if susfs else "sukisu"
 
-    if args.manifest_url:
+    if args.boot_img_url:
+        # 手动给官方 boot.img 链接：优先用它，并尽量反推出日期 / manifest
+        boot_url = args.boot_img_url.strip()
+        url_match = re.search(r"/full/([^/]+)/(\d{8})/", boot_url)
+        if args.manifest_url:
+            manifest_url = args.manifest_url
+            match = re.search(r"/full/([^/]+)/(\d{8})/build-manifest\.xml", manifest_url)
+            if match:
+                device, date = match.group(1), match.group(2)
+            elif url_match:
+                device, date = url_match.group(1), url_match.group(2)
+            else:
+                date = args.build_date
+        elif url_match:
+            device, date = url_match.group(1), url_match.group(2)
+            manifest_url = re.sub(r"boot\.img.*$", "build-manifest.xml", boot_url)
+        elif args.build_date:
+            date = args.build_date
+            manifest_url = f"{MIRROR}/{device}/{date}/build-manifest.xml"
+        else:
+            raise SystemExit(
+                "boot_img_url is not a standard LineageOS URL; "
+                "also pass build_date or manifest_url"
+            )
+        if not re.fullmatch(r"\d{8}", date or ""):
+            raise SystemExit("cannot derive build date from boot_img_url; pass build_date too")
+        boot_sha = boot_sha_from_api(device, date)
+    elif args.manifest_url:
         match = re.search(r"/full/([^/]+)/(\d{8})/build-manifest\.xml", args.manifest_url)
         if not match:
             raise SystemExit(
@@ -148,11 +179,13 @@ def main() -> int:
     manifest = fetch_manifest(manifest_url)
     kernel_sha, modules_sha, devicetrees_sha = parse_manifest(manifest)
 
-    tag = f"lineage-{version}-{date}-{device}-finasu"
+    tag = f"lineage-{version}-{date}-{device}-{variant}"
     values = {
         "device": device,
         "date": date,
+        "variant": variant,
         "tag": tag,
+        "susfs": "true" if susfs else "false",
         "manifest_url": manifest_url,
         "boot_url": boot_url,
         "boot_sha256": boot_sha,
