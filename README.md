@@ -27,7 +27,7 @@
 ## 📌 项目特性
 
 - **LineageOS 官方底包**：由官方 `build-manifest.xml` 锁定内核 / modules / devicetrees 的精确 commit，与手机当前 nightly 严格对齐；也可以直接填官方 `boot.img` 链接。
-- **4K 页面对齐**：采用标准 4KB 内存分页大小（Page Size），保障针对非 16K 环境的深度兼容性。
+- **页大小跟随官方**：直接沿用官方 `boot.img` 里的 `CONFIG_ARM64_4K_PAGES=y`（4KB 页 + 3 级页表），不自行更改，确保与 `vendor_dlkm` 原厂模块的 ABI 一致。
 - **Root 方案（SukiSU Nova）**：直接编译官方 [SukiSU-Nova/SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) 驱动；管理器固定使用官方最新 release 的 `arm64-v8a` APK（签名证书 `0x35c / 947ae944...`），内核与管理器天然配套。
 - **隐蔽增强（SUSFS，可选）**：开关控制。开启时使用官方 `builtin-new` 驱动 + SUSFS v2.4.0 Inline 钩子；关闭时用官方 release 驱动，不引入任何 SUSFS 代码。
 - **规范的内核标识**：版本串格式与官方构建一致（如 `6.6.144-4k-g01ee97578159`，`nobody@android-build`），每次构建按 manifest 的 kernel commit 自动生成。
@@ -42,7 +42,7 @@
 | **内核基线** | LineageOS 24.0 内核树（Linux 6.6.144） |
 | **内核版本串** | `6.6.144-4k-g<sha12>`（按 manifest 自动生成） |
 | **目标架构** | `aarch64` / `arm64` |
-| **Page Size** | 4 KB (`CONFIG_ARM64_4K_PAGES=y`) |
+| **Page Size** | 4 KB（`CONFIG_ARM64_4K_PAGES=y`，`CONFIG_PGTABLE_LEVELS=3`，沿用官方 `boot.img` 配置） |
 | **工具链** | AOSP clang r596125（`clang version 22.0.2`） |
 | **Root 驱动** | SukiSU Nova 官方仓库（SUSFS 关：release tag；SUSFS 开：`builtin-new`） |
 | **SUSFS** | v2.4.0（可选，`gki-android15-6.6` @ `b41077f9`） |
