@@ -537,6 +537,17 @@ jobs:
               exit 1
             }
           done
+          # 页大小 / 页表级别必须与官方 boot.img 的 config 完全一致（vendor_dlkm ABI）
+          for sym in CONFIG_ARM64_4K_PAGES CONFIG_ARM64_16K_PAGES CONFIG_ARM64_64K_PAGES CONFIG_PGTABLE_LEVELS; do
+            want=$(grep -m1 -E "^(# )?${sym}(=| is not set$)" "${GITHUB_WORKSPACE}/bootwork/stock.config" || true)
+            got=$(grep -m1 -E "^(# )?${sym}(=| is not set$)" .config || true)
+            test -n "${want}"
+            if [ "${want}" != "${got}" ]; then
+              echo "::error::${sym} mismatch vs official config: stock='${want}' final='${got}'"
+              exit 1
+            fi
+          done
+          echo "page size / pgtable levels match official config"
           if [ "${ENABLE_SUSFS}" = "true" ]; then
             test -e fs/susfs.c
             grep -q 'SUSFS_VERSION' include/linux/susfs.h
