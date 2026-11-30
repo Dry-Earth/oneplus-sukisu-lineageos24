@@ -101,6 +101,8 @@ build 任务（约 13–20 分钟）
  └─ 发布 Release（定时任务或 publish_release=true）
 ```
 
+> **配置守卫**：构建会把最终 `.config` 与从官方 `boot.img` 提取的 `.config` 逐项比对；除 `CONFIG_LOCALVERSION`、`CONFIG_LOCALVERSION_AUTO` 和 `CONFIG_TMPFS_XATTR` 外，任何官方选项被打开/关闭都会让构建失败。页大小 / 页表级别（`CONFIG_ARM64_4K_PAGES`、`CONFIG_PGTABLE_LEVELS`）也会单独校验，确保与 `vendor_dlkm` 原厂模块 ABI 一致。
+
 ### 产物与命名
 
 | 产物 | 命名 |

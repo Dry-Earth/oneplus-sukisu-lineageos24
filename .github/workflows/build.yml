@@ -548,6 +548,59 @@ jobs:
             fi
           done
           echo "page size / pgtable levels match official config"
+          # 全量比对：除版本串相关和已知 Kconfig 计算符号外，
+          # 任何官方选项被改动都会让构建失败
+          python3 - <<'PY'
+          import os, re, sys
+
+          def parse(path):
+              d = {}
+              with open(path, encoding="utf-8", errors="replace") as fh:
+                  for line in fh:
+                      line = line.strip()
+                      m = re.match(r"^(CONFIG_[A-Za-z0-9_]+)=(.*)$", line)
+                      if m:
+                          d[m.group(1)] = m.group(2)
+                          continue
+                      m = re.match(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$", line)
+                      if m:
+                          d[m.group(1)] = "n"
+              return d
+
+          stock = parse(os.path.join(os.environ["GITHUB_WORKSPACE"], "bootwork", "stock.config"))
+          final = parse(".config")
+
+          # 允许的差异：版本串 + 模块需要的 TMPFS_XATTR
+          expected_value = {
+              "CONFIG_LOCALVERSION_AUTO": "n",
+              "CONFIG_TMPFS_XATTR": "y",
+          }
+          # Kconfig 计算出来的符号，不写进 .config，允许缺失/变化
+          computed = {"CONFIG_MODULE_SCMVERSION", "CONFIG_RUST_IS_AVAILABLE"}
+
+          problems = []
+          for sym, old in stock.items():
+              if sym in computed or sym == "CONFIG_LOCALVERSION":
+                  continue
+              new = final.get(sym)
+              if new is None:
+                  problems.append(f"{sym}: missing in final (stock={old})")
+                  continue
+              if sym in expected_value:
+                  if new != expected_value[sym]:
+                      problems.append(f"{sym}: expected {expected_value[sym]}, got {new}")
+                  continue
+              if new != old:
+                  problems.append(f"{sym}: stock={old} final={new}")
+
+          if problems:
+              print("::error::final .config deviates from official boot.img config")
+              for p in problems[:50]:
+                  print("  " + p)
+              sys.exit(1)
+          new_symbols = len(set(final) - set(stock))
+          print(f"config guard OK: {len(stock)} official symbols kept, {new_symbols} new symbols added")
+          PY
           if [ "${ENABLE_SUSFS}" = "true" ]; then
             test -e fs/susfs.c
             grep -q 'SUSFS_VERSION' include/linux/susfs.h
