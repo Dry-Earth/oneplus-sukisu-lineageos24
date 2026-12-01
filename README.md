@@ -76,7 +76,7 @@
 | `enable_droidspaces` | `true` | 是否集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置） |
 | `enable_cgroup_limits` | `false` | 实验：启用 `CFS_BANDWIDTH` / `CGROUP_PIDS`（`--cpus` / `--pids-limit`），自动应用 cgroup-limits kABI 补丁。**必须配合 `tag_suffix`**，否则拒绝运行 |
 | `enable_ntsync` | `true` | 集成 NTsync（`/dev/ntsync`，Wine / Proton / Winlator） |
-| `tag_suffix` | 空 | Release tag 后缀，例如 `-droidspaces-test`；用于验证构建，不影响稳定版资产 |
+| `tag_suffix` | 空 | Release tag 后缀。`-cgroup` = cgroup 正式变体（不占 Latest）；`*-test` = prerelease；其他值原样用于验证构建 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
 
@@ -131,12 +131,19 @@ build 任务（约 13–20 分钟）
 | 默认（推荐） | `lineage-24.0-<日期>-hummer-sukisu-susfs` | ✅ | SUSFS + Droidspaces + NTsync |
 | 可选 cgroup 变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup` | ❌ | 同上 + `--cpus` / `--pids-limit` |
 
-cgroup 变体用 `tag_suffix=-cgroup` 构建，是正式 Release（非 prerelease），但**不占用 Latest 标记**，避免用户拿错。定时任务只发默认变体；需要 cgroup 版时手动跑一次。
+cgroup 变体用 `tag_suffix=-cgroup` 构建，是正式 Release（非 prerelease），但**不占用 Latest 标记**，避免用户拿错。
+
+定时任务每天跑两次：
+
+- `23 4 * * *`（北京时间 12:23）→ 默认版
+- `23 5 * * *`（北京时间 13:23）→ cgroup 变体
+
+两次都会先看同 tag 的 Release 是否存在：**LineageOS 没出新 nightly 时两套都会跳过**，所以“有新包才发两套”。手动触发时仍然自己勾选。
 
 ### 什么时候跳过 / 什么时候发布
 
 - `resolve` 阶段发现同 tag 的 Release 已存在且 `force=false` → **整个构建跳过**，不重复编译。
-- 定时任务：`github.event_name == 'schedule'` → 成功后**一定发布**。
+- 定时任务：每天两次（默认版 + cgroup 变体），`github.event_name == 'schedule'` → 成功后**一定发布**；没有新 nightly 时两边都跳过。
 - 手动任务：`publish_release=true` 才发布；填 `false` 只上传 artifact，适合验证构建。
 - 编译失败不会产生 Release。
 
@@ -695,6 +702,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-01（双定时任务）**：定时任务改为每天两次（北京时间 12:23 默认版 / 13:23 cgroup 变体），用 `github.event.schedule` 区分；没有新 nightly 时两套都按 tag 跳过。cgroup 变体为正式 Release 但不占 Latest。
 - **2026-12-01（文档）**：新增「基带分区备份与应急恢复」指南（`persist` / `modem` / `modemst*` / `fsg` 等），作为引入写保护 LSM 的替代方案；容器章节补充「cgroup 是什么」说明。
 - **2026-12-01（容器支持 / kABI 验证）**：主 workflow 增加 `enable_droidspaces`（默认开启），应用 SYSVIPC kABI 补丁 + 容器配置；新增 `crc-test.yml` 做模块 CRC 对照，实测 `CFS_BANDWIDTH` / `CGROUP_PIDS` 会导致 524/593 个原厂模块 CRC 失配，保持关闭。Droidspaces 容器（Kali、NAT、IPv6、macvlan）已真机验证。
 - **2026-12-01（NTsync / CVE 校验）**：新增 `enable_ntsync`（默认开），应用 `ntsync_base.patch` + `ntsync_compat_android15-6.6.patch`，`CONFIG_NTSYNC=y`；CRC 验证 0/593 失配且不改动任何已有符号。CVE-2026-43499 经确认为 6.6.144 上游已修复，改为构建期硬校验。

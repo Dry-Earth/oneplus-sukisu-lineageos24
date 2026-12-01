@@ -69,7 +69,8 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "23 4 * * *"
+    - cron: "23 4 * * *"   # 默认版（SUSFS + 容器 + NTsync）
+    - cron: "23 5 * * *"   # cgroup 变体（同上 + --cpus / --pids-limit）
 
 permissions:
   contents: write
@@ -118,6 +119,7 @@ jobs:
       droidspaces: ${{ steps.meta.outputs.droidspaces }}
       cgroup_limits: ${{ steps.meta.outputs.cgroup_limits }}
       ntsync: ${{ steps.meta.outputs.ntsync }}
+      tag_suffix: ${{ steps.meta.outputs.tag_suffix }}
       sukisu_ref: ${{ steps.sukisu.outputs.driver_ref }}
       sukisu_tag: ${{ steps.sukisu.outputs.tag }}
       sukisu_apk_url: ${{ steps.sukisu.outputs.apk_url }}
@@ -138,15 +140,23 @@ jobs:
           ENABLE_DROIDSPACES: ${{ inputs.enable_droidspaces }}
           ENABLE_CGROUP_LIMITS: ${{ inputs.enable_cgroup_limits }}
           ENABLE_NTSYNC: ${{ inputs.enable_ntsync }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
           TAG_SUFFIX: ${{ inputs.tag_suffix }}
           DEVICE: ${{ env.DEVICE }}
           LOS_VERSION: ${{ env.LOS_VERSION }}
         run: |
           set -euo pipefail
-          # schedule 没有 inputs，默认开 SUSFS、开容器支持、不开实验性 cgroup 限制
+          # schedule 没有 inputs：04:23 发默认版，05:23 发 cgroup 版（都开 SUSFS / 容器 / NTsync）
+          if [ -z "${ENABLE_CGROUP_LIMITS}" ]; then
+            if [ "${EVENT_SCHEDULE:-}" = "23 5 * * *" ]; then
+              ENABLE_CGROUP_LIMITS=true
+              if [ -z "${TAG_SUFFIX:-}" ]; then TAG_SUFFIX=-cgroup; fi
+            else
+              ENABLE_CGROUP_LIMITS=false
+            fi
+          fi
           if [ -z "${ENABLE_SUSFS}" ]; then ENABLE_SUSFS=true; fi
           if [ -z "${ENABLE_DROIDSPACES}" ]; then ENABLE_DROIDSPACES=true; fi
-          if [ -z "${ENABLE_CGROUP_LIMITS}" ]; then ENABLE_CGROUP_LIMITS=false; fi
           if [ -z "${ENABLE_NTSYNC}" ]; then ENABLE_NTSYNC=true; fi
           if [ "${ENABLE_CGROUP_LIMITS}" = "true" ] && [ "${ENABLE_DROIDSPACES}" != "true" ]; then
             echo "::error::enable_cgroup_limits requires enable_droidspaces"
@@ -241,7 +251,7 @@ jobs:
       ENABLE_DROIDSPACES: ${{ needs.resolve.outputs.droidspaces }}
       ENABLE_CGROUP_LIMITS: ${{ needs.resolve.outputs.cgroup_limits }}
       ENABLE_NTSYNC: ${{ needs.resolve.outputs.ntsync }}
-      TAG_SUFFIX: ${{ inputs.tag_suffix }}
+      TAG_SUFFIX: ${{ needs.resolve.outputs.tag_suffix }}
       SUKISU_REF: ${{ needs.resolve.outputs.sukisu_ref }}
       SUKISU_TAG: ${{ needs.resolve.outputs.sukisu_tag }}
       SUKISU_APK_URL: ${{ needs.resolve.outputs.sukisu_apk_url }}

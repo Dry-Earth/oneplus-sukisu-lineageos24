@@ -199,6 +199,7 @@ def main() -> int:
         "droidspaces": "true" if droidspaces else "false",
         "cgroup_limits": "true" if cgroup_limits else "false",
         "ntsync": "true" if ntsync else "false",
+        "tag_suffix": suffix,
         "manifest_url": manifest_url,
         "boot_url": boot_url,
         "boot_sha256": boot_sha,
