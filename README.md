@@ -281,6 +281,8 @@ adb shell dmesg | grep -i ntsync
 
 在容器里用 Wine/Proton 时设置 `WINENTSYNC=1`。如果普通 app 访问被 SELinux 拦截，需要在容器内以 root 运行，或补 sepolicy。
 
+**CRC 验证（2026-12-01）**：`droidspaces-ntsync` 模式构建的 `vmlinux` 与 593 个原厂模块比对 **0 失配**；与 stock 相比 0 个已有符号 CRC 变化，只新增 42 个 droidspaces 相关导出符号。
+
 ---
 
 ## 🔒 CVE-2026-43499（用户命名空间）
@@ -412,11 +414,12 @@ Droidspaces 官方文档明确说，GKI 上开启 `CONFIG_CFS_BANDWIDTH`（`--cp
 
 **方法**（工具：`.github/workflows/crc-test.yml`、`scripts/extract_vmlinux_crc.py`、`scripts/compare_vmlinux_crc.py`、`scripts/apply_cgroup_kabi_patch.py`）：
 
-1. 用官方 `boot.img` 的 `.config` 并行构建四个变体的 `vmlinux`：
+1. 用官方 `boot.img` 的 `.config` 并行构建五个变体的 `vmlinux`：
    - `stock`：纯官方配置
    - `droidspaces`：官方 + 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter）
    - `droidspaces-cgroup`：再加 `CONFIG_CFS_BANDWIDTH=y` / `CONFIG_CGROUP_PIDS=y`
    - `droidspaces-cgroup-kabi`：同上，再应用 `Goldzxcbug/Droidspaces_Kernel_patch` 的 `cgroup_limits/fix_cgroup_limits_kabi_6.6.89.patch`
+   - `droidspaces-ntsync`：容器 + NTsync 驱动
 2. 从 `vmlinux` 的 `__crc_*` 符号提取每个导出符号的 CRC（`vmlinux-crc.txt`）。
 3. 从手机拉取 `/vendor_dlkm/lib/modules` + `/system_dlkm/lib/modules`（593 个 `.ko`），解析每个模块 `__versions` 段里的 `(symbol, crc)`。
 4. 逐条比对。CRC 不一致的模块启动时会报 `disagrees about version of symbol`，拒绝加载。
@@ -429,10 +432,13 @@ Droidspaces 官方文档明确说，GKI 上开启 `CONFIG_CFS_BANDWIDTH`（`--cp
 | stock + 容器支持 | **0 / 593** | 0 |
 | stock + 容器 + CFS_BANDWIDTH + CGROUP_PIDS | **524 / 593** | 7045 |
 | stock + 容器 + 两个限制 + kABI 补丁 | **0 / 593** | **0** |
+| stock + 容器 + NTsync | **0 / 593** | 0 |
 
 不加补丁时受影响的关键模块：`msm_drm`（显示）、`msm_kgsl`（GPU）、`qca_cld3_*`（Wi-Fi）、`camera`、`ufs_qcom`（存储）、`cfg80211` / `mac80211` / `bluetooth` / `oplus_chg_v2` 等。
 
 在 vmlinux 层面看得更清楚：只开两个选项会让 **5976 个导出符号**的 CRC 变化；加上 kABI 补丁后，这 5976 个全部回到 stock 的值（**0 差异**），只新增 45 个符号（SYSVIPC / namespace / pids 相关）。
+
+NTsync 则是完全增量：与 stock 相比 **0 个已有符号的 CRC 变化**，只多出 droidspaces 配置带来的 42 个导出符号（`ip_set_*`、`macvlan_*`、`*kuid` 等）；`ntsync.c` 本身没有 `EXPORT_SYMBOL`。
 
 **补丁做了什么**：
 
@@ -476,7 +482,7 @@ Droidspaces 官方文档明确说，GKI 上开启 `CONFIG_CFS_BANDWIDTH`（`--cp
 - `OKI/6.6/Kernel_6.6.patch`：除 LXC 支持外，还包含 `info->sig_ok = true` 和让 `check_version()` 在 CRC 失配时返回成功，等于关闭模块签名与 CRC 校验。这与本项目"配置/ABI 严格校验"的路线冲突，**不采用**
 - `NTsync/`、`CVE-UserNS/`：与本项目无关
 
-**工具用法**：Actions → `CRC test (cgroup limits kABI)` → Run workflow，会并行构建四个变体并上传各自的 `vmlinux-crc.txt`；本地用 `scripts/compare_vmlinux_crc.py` 对比设备模块。
+**工具用法**：Actions → `CRC test (cgroup limits kABI)` → Run workflow，会并行构建五个变体并上传各自的 `vmlinux-crc.txt`；本地用 `scripts/compare_vmlinux_crc.py` 对比设备模块。
 
 要生成可刷入的验证内核：Actions → `Build hummer kernel` → Run workflow，设置 `enable_cgroup_limits=true`、`tag_suffix=-cgroup-kabi-test`、`publish_release=true`。构建会应用补丁、开启两个限制，并发布成 prerelease（不会覆盖稳定版）。
 
@@ -553,6 +559,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 ## 📝 版本历史
 
 - **2026-12-01（容器支持 / kABI 验证）**：主 workflow 增加 `enable_droidspaces`（默认开启），应用 SYSVIPC kABI 补丁 + 容器配置；新增 `crc-test.yml` 做模块 CRC 对照，实测 `CFS_BANDWIDTH` / `CGROUP_PIDS` 会导致 524/593 个原厂模块 CRC 失配，保持关闭。Droidspaces 容器（Kali、NAT、IPv6、macvlan）已真机验证。
+- **2026-12-01（NTsync / CVE 校验）**：新增 `enable_ntsync`（默认开），应用 `ntsync_base.patch` + `ntsync_compat_android15-6.6.patch`，`CONFIG_NTSYNC=y`；CRC 验证 0/593 失配且不改动任何已有符号。CVE-2026-43499 经确认为 6.6.144 上游已修复，改为构建期硬校验。
 - **2026-12-01（cgroup 限制 kABI 复验）**：增加第 4 个 CRC 模式，验证 `Goldzxcbug/Droidspaces_Kernel_patch` 的 `cgroup_limits` 补丁。结果：加补丁后 593 个原厂模块 **0 失配**，5976 个受影响符号的 CRC 全部还原到 stock 值。真机刷入验证通过：模块全部加载、`droidspaces check` 的 CPU/PID 限制两项转绿、`--cpus=0.5` 实际触发 CFS 限流、`--pids-limit=64` 生效。默认仍不启用。
 - **2026-11-29（SukiSU 迁移 / 首个正式 Release）**：主 workflow 从 FinaSU 切换到官方 SukiSU Nova；管理器固定官方 release APK；SUSFS 改为可选开关；支持 `boot_img_url`；修复 SUSFS `setprocattr` 导致 WebView/WebUI 白屏（`isolated_app` 收到 `EINVAL`）。真机验证 root / WebUI / SUSFS / 重启持久性全部通过。
 - **2026-11-29**：SUSFS 更新到 `b41077f9`，修复 `sus_path` 对 isolated process 的错误逻辑。
