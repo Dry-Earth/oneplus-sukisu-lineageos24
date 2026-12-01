@@ -247,7 +247,7 @@ adb logcat -b kernel -d | grep -i susfs
 - 合并 `config/hummer_droidspaces.config`：
   - **必开**：`SYSVIPC`、`POSIX_MQUEUE`、`IPC_NS`、`PID_NS`、`DEVTMPFS`、`NETFILTER_XT_MATCH_ADDRTYPE`
   - **推荐**：`USER_NS`、`IP6_NF_NAT` / `IP6_NF_TARGET_MASQUERADE`、`MACVLAN`、`NETFILTER_XT_TARGET_LOG`、`NETFILTER_XT_MATCH_RECENT`、`IP_SET` 系列、`TMPFS_POSIX_ACL`
-- 构建时会校验这些选项、kABI 补丁是否生效，并强制 `CONFIG_CFS_BANDWIDTH` / `CONFIG_CGROUP_PIDS` 保持关闭。
+- 构建时会校验这些选项、kABI 补丁是否生效；未开启 `enable_cgroup_limits` 时强制 `CONFIG_CFS_BANDWIDTH` / `CONFIG_CGROUP_PIDS` 保持关闭。
 
 关于限制（官方 GKI 路线的取舍）：
 
@@ -255,6 +255,40 @@ adb logcat -b kernel -d | grep -i susfs
 - 需要时用 `enable_cgroup_limits=true` 构建：会自动应用 cgroup-limits kABI 补丁，593 个原厂模块 0 失配，真机已验证两项限制生效（详见「kABI / 模块 CRC 验证」）；
 - 内存限制可用（`CONFIG_MEMCG` 本来就开着）；
 - 其余 namespace、NAT、macvlan、overlay、FUSE/TUN、UFW/Fail2ban 都支持。
+
+### cgroup 是什么
+
+**cgroup（control group）** 是 Linux 内核的资源配额机制：把一组进程放进同一个组，然后限制、统计、隔离它们能用的资源。
+
+| 控制器 | 管什么 | Android 上的路径 |
+|---|---|---|
+| `cpu` | CPU 时间配额（CFS 带宽） | `/dev/cpuctl`（cgroup v1） |
+| `cpuset` | 允许使用哪些 CPU 核 | `/dev/cpuset`（v1） |
+| `memory` | 内存 / swap 上限 | `/sys/fs/cgroup`（v2） |
+| `pids` | 最大进程/线程数 | `/sys/fs/cgroup`（v2） |
+| `blkio` | 磁盘 I/O 权重 | `/dev/blkio`（v1） |
+
+Android 自己就是 cgroup 重度用户：`top-app` / `foreground` / `background` / `system-background` 都是 cgroup，系统靠它保证前台优先、后台被压。
+
+Droidspaces 的两个参数对应的就是：
+
+| 参数 | 内核配置 | 实际文件 |
+|---|---|---|
+| `--cpus=0.25` | `CONFIG_CFS_BANDWIDTH` | `/dev/cpuctl/.../cpu.cfs_quota_us` |
+| `--pids-limit=32` | `CONFIG_CGROUP_PIDS` | `/sys/fs/cgroup/.../pids.max` |
+
+CPU 配额读法：
+
+```
+cpu.cfs_quota_us  = 25000
+cpu.cfs_period_us = 100000
+```
+
+每个 100ms 周期最多用 25ms CPU，即 **0.25 个核**；容器里 `nproc` 会显示 1，压测时被内核节流。
+
+Android 是 **v1 + v2 混合**：CPU / CPUSET / BLKIO 还在 v1，memory / pids 在 v2，所以容器限制要同时写到两套层级。
+
+为什么要 kABI 补丁：开 `CFS_BANDWIDTH` 会往 `cfs_rq` / `task_group` 加字段，开 `CGROUP_PIDS` 会往 `cgroup_subsys_id` 插一项，都会改变 genksyms 的类型哈希，导致原厂模块 CRC 失配。补丁的做法是**功能照开，但结构体布局和枚举值保持和关闭时一致**（详见「kABI / 模块 CRC 验证」）。
 
 刷入后验证：
 
@@ -652,7 +686,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
-- **2026-12-01（文档）**：新增「基带分区备份与应急恢复」指南（`persist` / `modem` / `modemst*` / `fsg` 等），作为引入写保护 LSM 的替代方案。
+- **2026-12-01（文档）**：新增「基带分区备份与应急恢复」指南（`persist` / `modem` / `modemst*` / `fsg` 等），作为引入写保护 LSM 的替代方案；容器章节补充「cgroup 是什么」说明。
 - **2026-12-01（容器支持 / kABI 验证）**：主 workflow 增加 `enable_droidspaces`（默认开启），应用 SYSVIPC kABI 补丁 + 容器配置；新增 `crc-test.yml` 做模块 CRC 对照，实测 `CFS_BANDWIDTH` / `CGROUP_PIDS` 会导致 524/593 个原厂模块 CRC 失配，保持关闭。Droidspaces 容器（Kali、NAT、IPv6、macvlan）已真机验证。
 - **2026-12-01（NTsync / CVE 校验）**：新增 `enable_ntsync`（默认开），应用 `ntsync_base.patch` + `ntsync_compat_android15-6.6.patch`，`CONFIG_NTSYNC=y`；CRC 验证 0/593 失配且不改动任何已有符号。CVE-2026-43499 经确认为 6.6.144 上游已修复，改为构建期硬校验。
 - **2026-12-01（cgroup 限制 kABI 复验）**：增加第 4 个 CRC 模式，验证 `Goldzxcbug/Droidspaces_Kernel_patch` 的 `cgroup_limits` 补丁。结果：加补丁后 593 个原厂模块 **0 失配**，5976 个受影响符号的 CRC 全部还原到 stock 值。真机刷入验证通过：模块全部加载、`droidspaces check` 的 CPU/PID 限制两项转绿、`--cpus=0.5` 实际触发 CFS 限流、`--pids-limit=64` 生效。默认仍不启用。
