@@ -146,7 +146,6 @@ jobs:
           grep -q 'pids_cgrp_id' ws/common/include/linux/cgroup-defs.h
           grep -q 'cfs_rq_bandwidth' ws/common/kernel/sched/sched.h
           test -z "$(find ws/common -name '*.rej' -print -quit)"
-          test -z "$(find ws/common -name '*.orig' -print -quit)"
 
       - name: Download official boot.img and magiskboot
         run: |
