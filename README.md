@@ -46,7 +46,7 @@
 | **内核版本串** | `6.6.144-4k-g<sha12>`（按 manifest 自动生成） |
 | **目标架构** | `aarch64` / `arm64` |
 | **Page Size** | 4 KB（`CONFIG_ARM64_4K_PAGES=y`，`CONFIG_PGTABLE_LEVELS=3`，沿用官方 `boot.img` 配置） |
-| **工具链** | AOSP clang r596125（`clang version 22.0.2`） |
+| **工具链** | AOSP clang，**版本自动跟随官方**：manifest 里 `platform/prebuilts/clang/host/linux-x86` 的 commit + 官方 `boot.img` 内核 banner 的 `based on rXXXXX`（当前为 r596125 / clang 22.0.2） |
 | **Root 驱动** | SukiSU Nova 官方仓库（SUSFS 关：release tag；SUSFS 开：`builtin-new`） |
 | **SUSFS** | v2.4.0（可选，`gki-android15-6.6` @ `b41077f9`） |
 | **管理器** | 官方最新 release 的 `arm64-v8a` APK（构建时解析 + `digest` 校验） |
@@ -95,7 +95,7 @@ resolve 任务（约 10 秒）
  └─ 检查同 tag 的 Release 是否存在（存在则跳过）
 
 build 任务（约 13–20 分钟）
- ├─ 释放磁盘 / 安装依赖 / 恢复或下载 clang r596125
+ ├─ 释放磁盘 / 安装依赖
  ├─ 按 commit 检出 kernel、modules、devicetrees（去掉 .git，避免版本串多 "+"）
  ├─ 克隆 SukiSU Nova 驱动并软链到 drivers/kernelsu
  ├─ [SUSFS] 拉 susfs4ksu 补丁 → 打 50 补丁 → 应用两处修复（见下文）
@@ -107,6 +107,7 @@ build 任务（约 13–20 分钟）
  ├─ 校验 CVE-2026-43499 修复仍在（6.6.144 上游已包含）
  ├─ 下载官方 boot.img（带 sha256 校验）
  ├─ 用 magiskboot 解包 + extract-ikconfig 提取真实 .config（含 BTF）
+ ├─ 从官方内核 banner 解析 clang 版本（based on rXXXXX）→ 按 manifest clang commit 恢复/下载对应工具链
  ├─ 合并 config/hummer_sukisu[_susfs].config → olddefconfig
  ├─ 校验关键 CONFIG 和 KERNELRELEASE
  ├─ headers_install + 编译 Image
@@ -903,6 +904,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（工具链自动跟随）**：clang 版本不再硬编码，改为从官方 manifest 的 `platform/prebuilts/clang/host/linux-x86` commit + 官方 `boot.img` 内核 banner（`based on rXXXXX`）自动解析；镜像/版本变化时无需手动改 pin。
 - **2026-12-02（全功能验证 / CI 稳健性）**：README 增加全功能编译路径与真机验证记录；BBR 默认队列改为 `fq`；CI clang 下载增加 `gzip -t` 校验和整体重试。
 - **2026-12-02（仓库独立 / 定时调整）**：迁移到 `Dry-Earth/oneplus-sukisu-lineageos24`，历史重写为纯 Dry-Earth（无上游提交）；定时改为北京时间 18:00 默认版 / 19:00 cgroup 变体，与旧 fork 错开。
 - **2026-12-01（辅助模块 / BBR）**：Release 附带 `NTsync-perm.zip`（`/dev/ntsync` relabel + `untrusted_app` sepolicy）和 `BBR-enable.zip`（运行时切 BBR + 调参）；新增 `enable_bbr_default` 构建开关。

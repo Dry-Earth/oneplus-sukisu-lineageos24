@@ -192,6 +192,17 @@ def main() -> int:
     manifest = fetch_manifest(manifest_url)
     kernel_sha, modules_sha, devicetrees_sha = parse_manifest(manifest)
 
+    # Follow the toolchain pinned by the official ROM manifest.  The clang
+    # archive version itself is resolved later from the official boot.img
+    # kernel banner ("based on rXXXXXX").
+    clang_sha = os.environ.get("CLANG_SHA", "")
+    clang_match = re.search(
+        r'<project\s+name="platform/prebuilts/clang/host/linux-x86"[^>]*revision="([0-9a-f]{40})"',
+        manifest,
+    )
+    if clang_match:
+        clang_sha = clang_match.group(1)
+
     suffix = args.tag_suffix.strip()
     if suffix and not re.fullmatch(r"[-A-Za-z0-9._]+", suffix):
         raise SystemExit("tag suffix may only contain letters, digits, '-', '_' and '.'")
@@ -209,6 +220,7 @@ def main() -> int:
         "usb_serial": "true" if usb_serial else "false",
         "bbr_default": "true" if bbr_default else "false",
         "tag_suffix": suffix,
+        "clang_sha": clang_sha,
         "manifest_url": manifest_url,
         "boot_url": boot_url,
         "boot_sha256": boot_sha,

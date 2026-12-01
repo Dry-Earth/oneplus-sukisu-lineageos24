@@ -135,6 +135,7 @@ jobs:
       usb_serial: ${{ steps.meta.outputs.usb_serial }}
       bbr_default: ${{ steps.meta.outputs.bbr_default }}
       tag_suffix: ${{ steps.meta.outputs.tag_suffix }}
+      clang_sha: ${{ steps.meta.outputs.clang_sha }}
       sukisu_ref: ${{ steps.sukisu.outputs.driver_ref }}
       sukisu_tag: ${{ steps.sukisu.outputs.tag }}
       sukisu_apk_url: ${{ steps.sukisu.outputs.apk_url }}
@@ -310,58 +311,6 @@ jobs:
             bc bison flex libssl-dev libelf-dev dwarves zip unzip \
             lz4 bzip2 xz-utils zstd build-essential python3 cpio rsync
           pahole --version
-
-      - name: Restore clang r596125
-        id: clang-cache
-        uses: actions/cache@v5
-        with:
-          path: clang-stock
-          key: ${{ runner.os }}-clang-${{ env.CLANG_REV }}-${{ env.CLANG_SHA }}-v1
-
-      - name: Download clang r596125
-        if: steps.clang-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euxo pipefail
-          base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
-          urls=(
-            "${base}/${CLANG_SHA}/${CLANG_REV}.tar.gz"
-            "${base}/refs/heads/android17-release/${CLANG_REV}.tar.gz"
-            "${base}/refs/heads/android17-qpr1-release/${CLANG_REV}.tar.gz"
-            "${base}/refs/heads/android17-qpr2-release/${CLANG_REV}.tar.gz"
-          )
-          ok=0
-          for attempt in 1 2 3; do
-            for url in "${urls[@]}"; do
-              echo "==> attempt ${attempt}: ${url}"
-              rm -f /tmp/clang.tar.gz
-              if ! curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
-                continue
-              fi
-              if ! gzip -t /tmp/clang.tar.gz; then
-                echo "::warning::corrupt gzip from ${url}, retrying"
-                continue
-              fi
-              rm -rf clang-stock
-              mkdir -p clang-stock
-              if tar -xzf /tmp/clang.tar.gz -C clang-stock; then
-                ok=1
-                break
-              fi
-              echo "::warning::tar failed for ${url}, retrying"
-            done
-            if [ "${ok}" = "1" ]; then
-              break
-            fi
-            sleep 10
-          done
-          test "${ok}" = "1"
-          test -x clang-stock/bin/clang
-
-      - name: Verify clang
-        run: |
-          set -euxo pipefail
-          clang-stock/bin/clang --version | head -n 2
-          clang-stock/bin/clang --version | grep -q 'r596125'
 
       - name: Checkout kernel, modules and devicetrees at manifest revisions
         run: |
@@ -641,6 +590,86 @@ jobs:
           grep -q '^CONFIG_IKCONFIG=y' stock.config
           grep -q '^CONFIG_DEBUG_INFO_BTF=y' stock.config
           echo "stock config: $(grep -c '^CONFIG_' stock.config) options"
+
+      - name: Resolve clang version from official kernel
+        id: clangver
+        env:
+          CLANG_SHA_MANIFEST: ${{ needs.resolve.outputs.clang_sha }}
+        run: |
+          set -euxo pipefail
+          cd bootwork
+          if [ ! -f kernel.raw ]; then
+            ./magiskboot decompress kernel kernel.raw >/dev/null 2>&1 || cp kernel kernel.raw
+          fi
+          banner="$(strings kernel.raw 2>/dev/null | grep -o 'based on r[0-9]\+' | head -n1 | sed 's/based on //' || true)"
+          if [ -n "${banner}" ]; then
+            rev="clang-${banner}"
+          else
+            rev="${CLANG_REV}"
+            echo "::warning::official kernel has no clang banner, fallback to ${rev}"
+          fi
+          sha="${CLANG_SHA_MANIFEST:-${CLANG_SHA}}"
+          echo "resolved clang: ${rev} @ ${sha}"
+          echo "CLANG_REV=${rev}" >> "${GITHUB_ENV}"
+          echo "CLANG_SHA=${sha}" >> "${GITHUB_ENV}"
+          echo "rev=${rev}" >> "${GITHUB_OUTPUT}"
+          cd ..
+
+      - name: Restore clang
+        id: clang-cache
+        uses: actions/cache@v5
+        with:
+          path: clang-stock
+          key: ${{ runner.os }}-clang-${{ steps.clangver.outputs.rev }}-${{ needs.resolve.outputs.clang_sha }}-v1
+
+      - name: Download clang
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        env:
+          CLANG_SHA_MANIFEST: ${{ needs.resolve.outputs.clang_sha }}
+        run: |
+          set -euxo pipefail
+          rev="${CLANG_REV}"
+          sha="${CLANG_SHA_MANIFEST:-${CLANG_SHA}}"
+          base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
+          urls=(
+            "${base}/${sha}/${rev}.tar.gz"
+            "${base}/refs/heads/android17-release/${rev}.tar.gz"
+            "${base}/refs/heads/android17-qpr1-release/${rev}.tar.gz"
+            "${base}/refs/heads/android17-qpr2-release/${rev}.tar.gz"
+          )
+          ok=0
+          for attempt in 1 2 3; do
+            for url in "${urls[@]}"; do
+              echo "==> attempt ${attempt}: ${url}"
+              rm -f /tmp/clang.tar.gz
+              if ! curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
+                continue
+              fi
+              if ! gzip -t /tmp/clang.tar.gz; then
+                echo "::warning::corrupt gzip from ${url}, retrying"
+                continue
+              fi
+              rm -rf clang-stock
+              mkdir -p clang-stock
+              if tar -xzf /tmp/clang.tar.gz -C clang-stock; then
+                ok=1
+                break
+              fi
+              echo "::warning::tar failed for ${url}, retrying"
+            done
+            if [ "${ok}" = "1" ]; then
+              break
+            fi
+            sleep 10
+          done
+          test "${ok}" = "1"
+          test -x clang-stock/bin/clang
+
+      - name: Verify clang
+        run: |
+          set -euxo pipefail
+          clang-stock/bin/clang --version | head -n 2
+          clang-stock/bin/clang --version | grep -q "${CLANG_REV#clang-}"
 
       - name: Compute kernel release string
         id: release
