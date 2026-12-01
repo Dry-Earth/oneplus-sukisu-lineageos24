@@ -107,6 +107,19 @@ jobs:
           test "$(git -C ws/sm8750-devicetrees rev-parse HEAD)" = "${DEVICETREES_SHA}"
           rm -rf ws/sm8750-devicetrees/.git
 
+      - name: Apply Droidspaces SYSVIPC kABI patch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DROIDSPACES_COMMIT: 77e63323c937ae69e260aa8432d6f664997312c1
+        run: |
+          set -euxo pipefail
+          gh api "repos/ravindu644/Droidspaces-OSS/contents/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch?ref=${DROIDSPACES_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/droidspaces-sysvipc.patch
+          grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' /tmp/droidspaces-sysvipc.patch
+          cd ws/common
+          patch -p1 --forward < /tmp/droidspaces-sysvipc.patch
+          grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' include/linux/sched.h
+
       - name: Download official boot.img and magiskboot
         run: |
           set -euxo pipefail
