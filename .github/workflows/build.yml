@@ -323,20 +323,36 @@ jobs:
         run: |
           set -euxo pipefail
           base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
+          urls=(
+            "${base}/${CLANG_SHA}/${CLANG_REV}.tar.gz"
+            "${base}/refs/heads/android17-release/${CLANG_REV}.tar.gz"
+            "${base}/refs/heads/android17-qpr1-release/${CLANG_REV}.tar.gz"
+            "${base}/refs/heads/android17-qpr2-release/${CLANG_REV}.tar.gz"
+          )
           ok=0
-          for url in \
-            "${base}/${CLANG_SHA}/${CLANG_REV}.tar.gz" \
-            "${base}/refs/heads/android17-release/${CLANG_REV}.tar.gz" \
-            "${base}/refs/heads/android17-qpr1-release/${CLANG_REV}.tar.gz" \
-            "${base}/refs/heads/android17-qpr2-release/${CLANG_REV}.tar.gz"; do
-            echo "==> ${url}"
-            if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
+          for attempt in 1 2 3; do
+            for url in "${urls[@]}"; do
+              echo "==> attempt ${attempt}: ${url}"
+              rm -f /tmp/clang.tar.gz
+              if ! curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
+                continue
+              fi
+              if ! gzip -t /tmp/clang.tar.gz; then
+                echo "::warning::corrupt gzip from ${url}, retrying"
+                continue
+              fi
               rm -rf clang-stock
               mkdir -p clang-stock
-              tar -xzf /tmp/clang.tar.gz -C clang-stock
-              ok=1
+              if tar -xzf /tmp/clang.tar.gz -C clang-stock; then
+                ok=1
+                break
+              fi
+              echo "::warning::tar failed for ${url}, retrying"
+            done
+            if [ "${ok}" = "1" ]; then
               break
             fi
+            sleep 10
           done
           test "${ok}" = "1"
           test -x clang-stock/bin/clang
