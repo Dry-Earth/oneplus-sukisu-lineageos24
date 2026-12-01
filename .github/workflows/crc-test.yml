@@ -155,6 +155,7 @@ jobs:
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
           cd ws/common
           make ARCH=arm64 LLVM=1 -j"$(nproc)" vmlinux modules \
+            KCFLAGS="-I${PWD}/kernel/sched/walt" \
             KERNELRELEASE="6.6.144-4k-g01ee97578159" \
             KBUILD_BUILD_USER=nobody \
             KBUILD_BUILD_HOST=android-build
