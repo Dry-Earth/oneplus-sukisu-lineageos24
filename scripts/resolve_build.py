@@ -115,6 +115,8 @@ def main() -> int:
     parser.add_argument("--device", default=os.environ.get("DEVICE", DEVICE))
     parser.add_argument("--version", default=os.environ.get("LOS_VERSION", LOS_VERSION))
     parser.add_argument("--susfs", default=os.environ.get("ENABLE_SUSFS", "true"))
+    parser.add_argument("--droidspaces", default=os.environ.get("ENABLE_DROIDSPACES", "false"))
+    parser.add_argument("--tag-suffix", default=os.environ.get("TAG_SUFFIX", ""))
     parser.add_argument("--out", default=os.environ.get("GITHUB_OUTPUT", ""))
     args = parser.parse_args()
 
@@ -122,6 +124,7 @@ def main() -> int:
     version = args.version
     boot_sha = ""
     susfs = str(args.susfs).strip().lower() in ("1", "true", "yes", "on")
+    droidspaces = str(args.droidspaces).strip().lower() in ("1", "true", "yes", "on")
     variant = "sukisu-susfs" if susfs else "sukisu"
 
     if args.boot_img_url:
@@ -179,13 +182,17 @@ def main() -> int:
     manifest = fetch_manifest(manifest_url)
     kernel_sha, modules_sha, devicetrees_sha = parse_manifest(manifest)
 
-    tag = f"lineage-{version}-{date}-{device}-{variant}"
+    suffix = args.tag_suffix.strip()
+    if suffix and not re.fullmatch(r"[-A-Za-z0-9._]+", suffix):
+        raise SystemExit("tag suffix may only contain letters, digits, '-', '_' and '.'")
+    tag = f"lineage-{version}-{date}-{device}-{variant}{suffix}"
     values = {
         "device": device,
         "date": date,
         "variant": variant,
         "tag": tag,
         "susfs": "true" if susfs else "false",
+        "droidspaces": "true" if droidspaces else "false",
         "manifest_url": manifest_url,
         "boot_url": boot_url,
         "boot_sha256": boot_sha,

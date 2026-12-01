@@ -3,7 +3,7 @@
 
 The official config is extracted from the matching boot.img by CI, so it always
 carries the right kernel version, BTF options and vendor Kconfig state.  We only
-remove the LOCALVERSION lines and overlay the FinaSU/SUSFS fragment.
+remove the LOCALVERSION lines and overlay the config fragments.
 """
 
 from __future__ import annotations
@@ -38,7 +38,8 @@ def read_fragment(path: str) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--stock", required=True, help="config extracted from the official boot.img")
-    parser.add_argument("--fragment", required=True, help="FinaSU/SUSFS config fragment")
+    parser.add_argument("--fragment", action="append", required=True,
+                        help="config fragment (repeatable; later symbols win)")
     parser.add_argument("--localversion", required=True, help="value for CONFIG_LOCALVERSION")
     parser.add_argument("--out", default=".config")
     args = parser.parse_args()
@@ -46,8 +47,18 @@ def main() -> int:
     with open(args.stock, encoding="utf-8", errors="replace") as handle:
         stock = handle.read().splitlines()
 
-    fragment = read_fragment(args.fragment)
-    fragment_symbols = {symbol(line) for line in fragment if symbol(line)}
+    fragments: list[str] = []
+    for path in args.fragment:
+        fragments.extend(read_fragment(path))
+
+    # Later fragments override earlier ones by symbol.
+    merged: dict[str, str] = {}
+    for line in fragments:
+        sym = symbol(line)
+        if sym is not None:
+            merged[sym] = line
+    fragment = list(merged.values())
+    fragment_symbols = set(merged)
 
     output: list[str] = []
     for line in stock:
