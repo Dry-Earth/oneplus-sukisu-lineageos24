@@ -19,6 +19,7 @@
 - [SUSFS 使用指南](#-susfs-使用指南)
 - [疑难排查记录](#-疑难排查记录)
 - [刷入指南](#-刷入指南)
+- [基带分区备份与应急恢复](#-基带分区备份与应急恢复)
 - [常见问题（FAQ）](#-常见问题faq)
 - [版本历史](#-版本历史)
 
@@ -531,6 +532,99 @@ fastboot reboot
 
 ---
 
+## 🛟 基带分区备份与应急恢复
+
+> 这是「不引入 Baseband-guard 之类写保护 LSM」的替代方案：**备份随时可做，写入永远手动确认**。
+
+### 为什么要单独备份
+
+`boot` 有官方镜像和本仓库 Release，随时能刷回；但下面这些分区**每台机器唯一**，写坏后没有通用镜像可救：
+
+| 分区 | 内容 | 说明 |
+|---|---|---|
+| `persist` | 传感器校准、指纹、部分射频参数 | 丢失可能导致传感器/指纹异常 |
+| `modem` | 基带固件 | 写坏通常表现为无信号/不开机 |
+| `modemst1` / `modemst2` | 基带持久化数据 | 部分机型只有其中一个 |
+| `fsg` / `fsc` | 基带文件系统参数 | 同上 |
+| `bluetooth` | 蓝牙固件/地址 | 可选 |
+| `devinfo` | 解锁状态等 | 可选，误写可能影响解锁/保修状态 |
+
+不同机型分区名略有差异，以 `ls /dev/block/by-name/` 为准。
+
+### 备份（在能正常开机的系统里做）
+
+```bash
+adb root
+adb shell 'ls -l /dev/block/by-name/ | grep -E "persist|modem|fsg|fsc|bluetooth|devinfo"'
+```
+
+逐个小分区备份（`bs=1M`，toybox 的 `dd` 支持）：
+
+```bash
+for p in persist modem modemst1 modemst2 fsg fsc bluetooth devinfo; do
+  adb shell "su -c 'test -e /dev/block/by-name/$p && dd if=/dev/block/by-name/$p of=/sdcard/$p.img bs=1M'"
+done
+adb shell 'ls -l /sdcard/*.img'
+```
+
+拉回电脑并校验：
+
+```bash
+mkdir -p ~/hummer-backup && cd ~/hummer-backup
+for p in persist modem modemst1 modemst2 fsg fsc bluetooth devinfo; do
+  adb pull /sdcard/$p.img . 2>/dev/null
+done
+sha256sum *.img > SHA256SUMS
+adb shell getprop ro.build.display.id   # 记下当前 ROM 版本
+```
+
+备份目录至少存两份（本地 + 网盘/另一台机器）。`SHA256SUMS` 是用来确认恢复时文件没损坏的。
+
+### 恢复
+
+**情况 A：系统还能开机**
+
+```bash
+adb root
+adb push persist.img /sdcard/
+adb shell "su -c 'dd if=/sdcard/persist.img of=/dev/block/by-name/persist bs=1M'"
+adb reboot
+```
+
+**情况 B：开不了机，但能进 fastboot**
+
+先刷回官方 `boot`（或本仓库对应日期的 `boot.img`），确认能进系统后再恢复基带分区：
+
+```bash
+fastboot flash modem modem.img
+fastboot flash persist persist.img
+fastboot flash modemst1 modemst1.img    # 分区不存在会报错，跳过即可
+fastboot flash modemst2 modemst2.img
+fastboot flash fsg fsg.img
+fastboot flash fsc fsc.img
+fastboot reboot
+```
+
+有的机型普通 fastboot 不暴露 `persist` / `modemst*`，改用 fastbootd：
+
+```bash
+fastboot reboot fastboot
+fastboot flash persist persist.img
+```
+
+**情况 C：fastboot 也进不去** → EDL / QFIL 线刷，需要对应机型的 firehose 包，属于最后手段。
+
+### 注意事项
+
+- **只恢复同一台机器、同一 ROM 时期的备份**。`persist` 里是校准数据，跨机/跨版本恢复可能让传感器、指纹更不正常。
+- 备份只读，不影响系统；但不要在恢复过程中断电。
+- `modemst1` / `modemst2` / `fsg` / `fsc` 不是所有机型都有，报 `No such file` 属正常。
+- A/B 机型的分区名可能带 `_a` / `_b`（如 `boot_a`）；`persist` / `modem` 一般不分槽。
+- 恢复前先确认 `boot` 是能开机的版本，否则修好基带也进不了系统，容易误判。
+- 本文只做备份/恢复，不涉及“解锁基带”“改 IMEI”等操作。
+
+---
+
 ## ❓ 常见问题（FAQ）
 
 **Q：为什么定时任务没有发新 Release？**
@@ -558,6 +652,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-01（文档）**：新增「基带分区备份与应急恢复」指南（`persist` / `modem` / `modemst*` / `fsg` 等），作为引入写保护 LSM 的替代方案。
 - **2026-12-01（容器支持 / kABI 验证）**：主 workflow 增加 `enable_droidspaces`（默认开启），应用 SYSVIPC kABI 补丁 + 容器配置；新增 `crc-test.yml` 做模块 CRC 对照，实测 `CFS_BANDWIDTH` / `CGROUP_PIDS` 会导致 524/593 个原厂模块 CRC 失配，保持关闭。Droidspaces 容器（Kali、NAT、IPv6、macvlan）已真机验证。
 - **2026-12-01（NTsync / CVE 校验）**：新增 `enable_ntsync`（默认开），应用 `ntsync_base.patch` + `ntsync_compat_android15-6.6.patch`，`CONFIG_NTSYNC=y`；CRC 验证 0/593 失配且不改动任何已有符号。CVE-2026-43499 经确认为 6.6.144 上游已修复，改为构建期硬校验。
 - **2026-12-01（cgroup 限制 kABI 复验）**：增加第 4 个 CRC 模式，验证 `Goldzxcbug/Droidspaces_Kernel_patch` 的 `cgroup_limits` 补丁。结果：加补丁后 593 个原厂模块 **0 失配**，5976 个受影响符号的 CRC 全部还原到 stock 值。真机刷入验证通过：模块全部加载、`droidspaces check` 的 CPU/PID 限制两项转绿、`--cpus=0.5` 实际触发 CFS 限流、`--pids-limit=64` 生效。默认仍不启用。
