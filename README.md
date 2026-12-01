@@ -72,6 +72,8 @@
 | `enable_susfs` | `true` | 是否集成 SUSFS v2.4.0 |
 | `sukisu_ref` | `latest` | SukiSU 分支/标签；`latest` 跟随官方最新 release。开启 SUSFS 时强制用 `builtin-new` |
 | `susfs_commit` | `b41077f9...` | SUSFS 补丁 commit（`gki-android15-6.6`） |
+| `enable_droidspaces` | `false` | 是否集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置） |
+| `tag_suffix` | 空 | Release tag 后缀，例如 `-droidspaces-test`；用于验证构建，不影响稳定版资产 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
 
@@ -226,6 +228,32 @@ adb logcat -b kernel -d | grep -i susfs
 - `SUS_PATH` 只对 `uid >= 10000` 的进程隐藏；`shell`（2000）和 root 仍然可见，这是设计行为，便于排查。
 - 过度隐藏（例如把 `/data/adb`、管理器自身路径加进 SUS_PATH）可能导致模块 WebUI、管理器功能异常，规则从最小开始加。
 - SUSFS 的 50 补丁会替换 SELinux 的 `setprocattr`，和 WebView 有已知冲突，本仓库已在构建时打好修复（见下一节）。
+
+---
+
+## 🧩 容器支持（Droidspaces，可选）
+
+`enable_droidspaces=true` 时，构建会：
+
+- 应用官方 Droidspaces 仓库的 **SYSVIPC kABI 补丁**
+  （`001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch`，pin 到 `77e63323...`）。
+  没有这个补丁，开启 `CONFIG_SYSVIPC` 会改变 `task_struct` 布局，vendor 模块 CRC 失配，开机会 bootloop。
+- 合并 `config/hummer_droidspaces.config`：
+  - **必开**：`SYSVIPC`、`POSIX_MQUEUE`、`IPC_NS`、`PID_NS`、`DEVTMPFS`、`NETFILTER_XT_MATCH_ADDRTYPE`
+  - **推荐**：`USER_NS`、`IP6_NF_NAT` / `IP6_NF_TARGET_MASQUERADE`、`MACVLAN`、`NETFILTER_XT_TARGET_LOG`、`NETFILTER_XT_MATCH_RECENT`、`IP_SET` 系列、`TMPFS_POSIX_ACL`
+- 构建时会校验这些选项、kABI 补丁是否生效，并强制 `CONFIG_CFS_BANDWIDTH` / `CONFIG_CGROUP_PIDS` 保持关闭。
+
+关于限制（官方 GKI 路线的取舍）：
+
+- `--cpus`（CFS_BANDWIDTH）和 `--pids-limit`（CGROUP_PIDS）**不可用**，在 App 里会置灰；
+- 内存限制可用（`CONFIG_MEMCG` 本来就开着）；
+- 其余 namespace、NAT、macvlan、overlay、FUSE/TUN、UFW/Fail2ban 都支持。
+
+刷入后验证：
+
+- Droidspaces → **Settings → Requirements → Check**，或运行 `droidspaces check`；
+- 建议先移除 `droidspaces_lkm` 模块（它是 LKM 模拟方案，与原生 namespace 支持重复）；
+- 验证构建可以用 `tag_suffix`（例如 `-droidspaces-test`）发成 prerelease，不影响稳定版。
 
 ---
 
