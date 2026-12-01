@@ -269,14 +269,12 @@ jobs:
 
           # 同 tag 的 Release 已存在时，只有管理器版本完全没变才跳过。
           # 这样 SukiSU Nova 发了新 release（同一天 ROM）也会重新构建。
-          asset_url=$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" \
-            --jq '.assets[] | select(.name=="build-info.txt") | .url' 2>/dev/null || true)
           old_tag=""
           old_sha=""
-          if [ -n "${asset_url}" ]; then
-            body=$(gh api "${asset_url}" -H "Accept: application/octet-stream" 2>/dev/null || true)
-            old_tag=$(printf '%s\n' "${body}" | awk -F': ' '/^sukisu_release:/{print $2; exit}')
-            old_sha=$(printf '%s\n' "${body}" | awk -F': ' '/^manager_apk_sha256:/{print $2; exit}')
+          rm -rf /tmp/old-release-info
+          if gh release download "${TAG}" --pattern build-info.txt --dir /tmp/old-release-info --clobber >/dev/null 2>&1; then
+            old_tag=$(awk -F': ' '/^sukisu_release:/{print $2; exit}' /tmp/old-release-info/build-info.txt)
+            old_sha=$(awk -F': ' '/^manager_apk_sha256:/{print $2; exit}' /tmp/old-release-info/build-info.txt)
           fi
           echo "existing manager: ${old_tag:-unknown} ${old_sha:-unknown}"
           echo "current  manager: ${SUKISU_TAG_CURRENT} ${SUKISU_SHA_CURRENT}"
