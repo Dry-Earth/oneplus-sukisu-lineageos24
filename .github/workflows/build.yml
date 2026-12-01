@@ -923,7 +923,7 @@ jobs:
           if [ "${ENABLE_NTSYNC}" = "true" ]; then
             title="${title} + NTsync"
           fi
-          if [ -n "${TAG_SUFFIX:-}" ]; then
+          if [ -n "${TAG_SUFFIX:-}" ] && [ "${TAG_SUFFIX}" != "-cgroup" ]; then
             title="${title} (${TAG_SUFFIX#-})"
           fi
           cat > release-notes.md <<EOF
@@ -962,6 +962,7 @@ jobs:
 
           ### 注意
 
+          $( [ "${ENABLE_CGROUP_LIMITS}" = "true" ] && echo "- 本变体为可选进阶版（含 cgroup 限制）；默认推荐不带 cgroup 限制的版本。" )
           - 仅适用于 LineageOS 24.0 ${BUILD_DATE}（或内核版本与 ${KERNEL_RELEASE} 一致的构建）。
           - 刷前备份 boot；回滚用官方同版本 boot.img。
           - 管理器 APK 不要单独升级，等下一次内核构建一起更新。
@@ -977,9 +978,19 @@ jobs:
               bootwork/stock.config \
               --clobber
             gh release edit "${TAG}" --title "${title}" --notes-file release-notes.md
+            if [ "${TAG_SUFFIX:-}" = "-cgroup" ]; then
+              gh release edit "${TAG}" --latest=false
+            elif [ -n "${TAG_SUFFIX:-}" ]; then
+              gh release edit "${TAG}" --prerelease
+            else
+              gh release edit "${TAG}" --latest
+            fi
           else
             create_flags=(--title "${title}" --notes-file release-notes.md)
-            if [ -n "${TAG_SUFFIX:-}" ]; then
+            if [ "${TAG_SUFFIX:-}" = "-cgroup" ]; then
+              # 可选稳定变体：正式 Release，但不占用 Latest 标记
+              create_flags+=(--latest=false)
+            elif [ -n "${TAG_SUFFIX:-}" ]; then
               create_flags+=(--prerelease)
             else
               create_flags+=(--latest)

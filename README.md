@@ -122,7 +122,16 @@ build 任务（约 13–20 分钟）
 | Actions artifact | `hummer-<变体>-<日期>` |
 | Release tag | `lineage-24.0-<日期>-hummer-<变体>` |
 
-变体只有两种：`sukisu-susfs`（默认）和 `sukisu`（关 SUSFS）。两者 tag 不同，互不覆盖。
+变体有两种：`sukisu-susfs`（默认）和 `sukisu`（关 SUSFS）。两者 tag 不同，互不覆盖。
+
+在默认变体基础上还可以发一个**可选的 cgroup 变体**：
+
+| 版本 | tag | Latest | 说明 |
+|---|---|---|---|
+| 默认（推荐） | `lineage-24.0-<日期>-hummer-sukisu-susfs` | ✅ | SUSFS + Droidspaces + NTsync |
+| 可选 cgroup 变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup` | ❌ | 同上 + `--cpus` / `--pids-limit` |
+
+cgroup 变体用 `tag_suffix=-cgroup` 构建，是正式 Release（非 prerelease），但**不占用 Latest 标记**，避免用户拿错。定时任务只发默认变体；需要 cgroup 版时手动跑一次。
 
 ### 什么时候跳过 / 什么时候发布
 
