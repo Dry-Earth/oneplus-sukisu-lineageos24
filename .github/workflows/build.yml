@@ -81,8 +81,8 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "23 4 * * *"   # 默认版（SUSFS + 容器 + NTsync）
-    - cron: "23 5 * * *"   # cgroup 变体（同上 + --cpus / --pids-limit）
+    - cron: "0 10 * * *"   # 默认版（北京时间 18:00）
+    - cron: "0 11 * * *"   # cgroup 变体（北京时间 19:00）
 
 permissions:
   contents: write
@@ -166,7 +166,7 @@ jobs:
           set -euo pipefail
           # schedule 没有 inputs：04:23 发默认版，05:23 发 cgroup 版（都开 SUSFS / 容器 / NTsync）
           if [ -z "${ENABLE_CGROUP_LIMITS}" ]; then
-            if [ "${EVENT_SCHEDULE:-}" = "23 5 * * *" ]; then
+            if [ "${EVENT_SCHEDULE:-}" = "0 11 * * *" ]; then
               ENABLE_CGROUP_LIMITS=true
               if [ -z "${TAG_SUFFIX:-}" ]; then TAG_SUFFIX=-cgroup; fi
             else

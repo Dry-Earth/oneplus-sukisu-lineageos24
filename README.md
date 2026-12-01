@@ -61,7 +61,7 @@
 
 | 方式 | 说明 |
 | --- | --- |
-| **定时** | 每天 `04:23 UTC`（北京时间 `12:23`）检查最新 24.0 nightly，有新版本就自动编、自动发 Release |
+| **定时** | 每天 `10:00 UTC`（北京时间 `18:00`）检查最新 24.0 nightly，有新版本就自动编、自动发 Release；`11:00 UTC`（北京时间 `19:00`）再发 cgroup 变体 |
 | **手动** | Actions → `Build hummer kernel (LineageOS 24 + SukiSU Nova)` → Run workflow |
 
 ### 手动输入
@@ -157,8 +157,8 @@ tag_suffix=-full
 
 定时任务每天跑两次：
 
-- `23 4 * * *`（北京时间 12:23）→ 默认版
-- `23 5 * * *`（北京时间 13:23）→ cgroup 变体
+- `0 10 * * *`（北京时间 18:00）→ 默认版
+- `0 11 * * *`（北京时间 19:00）→ cgroup 变体
 
 两次都会先看同 tag 的 Release 是否存在：**LineageOS 没出新 nightly 时两套都会跳过**，所以“有新包才发两套”。手动触发时仍然自己勾选。
 
@@ -836,6 +836,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（仓库独立 / 定时调整）**：迁移到 `Dry-Earth/oneplus-sukisu-lineageos24`，历史重写为纯 Dry-Earth（无上游提交）；定时改为北京时间 18:00 默认版 / 19:00 cgroup 变体，与旧 fork 错开。
 - **2026-12-01（辅助模块 / BBR）**：Release 附带 `NTsync-perm.zip`（`/dev/ntsync` relabel + `untrusted_app` sepolicy）和 `BBR-enable.zip`（运行时切 BBR + 调参）；新增 `enable_bbr_default` 构建开关。
 - **2026-12-01（扩展功能）**：新增 `enable_extras`（默认开：TTL target / NTFS3）和 `enable_usb_serial`（可选：CH341 / CP210x / PL2303）；USB 版自动使用 `-usb` tag，不占 Latest。nftables 经实测会改 `struct net` 布局、431 个原厂模块 CRC 失配，**不启用**。
 - **2026-12-01（双定时任务）**：定时任务改为每天两次（北京时间 12:23 默认版 / 13:23 cgroup 变体），用 `github.event.schedule` 区分；没有新 nightly 时两套都按 tag 跳过。cgroup 变体为正式 Release 但不占 Latest。
