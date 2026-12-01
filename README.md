@@ -1,6 +1,6 @@
 # Hummer Kernel (GKI 6.6)
 
-[![Build Kernel](https://github.com/Dry-Earth/hummer-kernel-linaegeOS24/actions/workflows/build.yml/badge.svg)](https://github.com/Dry-Earth/hummer-kernel-linaegeOS24/actions)
+[![Build Kernel](https://github.com/Dry-Earth/oneplus-sukisu-lineageos24/actions/workflows/build.yml/badge.svg)](https://github.com/Dry-Earth/oneplus-sukisu-lineageos24/actions)
 [![License: GPL-2.0](https://img.shields.io/badge/License-GPL%202.0-blue.svg)](https://opensource.org/licenses/GPL-2.0)
 [![Android](https://img.shields.io/badge/Android-17-green.svg)](https://www.android.com/)
 
