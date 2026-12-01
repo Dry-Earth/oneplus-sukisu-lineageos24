@@ -3,7 +3,7 @@ name: CRC test (cgroup limits kABI)
 # 只做分析，不发布：
 #   1. 用 20261127 的官方 config + 容器 fragment
 #   2. 额外开启 CONFIG_CFS_BANDWIDTH / CONFIG_CGROUP_PIDS
-#   3. 编译 vmlinux + modules，产出 Module.symvers
+#   3. 编译 vmlinux，提取导出符号 CRC
 # 然后本地拿它和手机里 vendor 模块的 __versions 对比，统计 CRC 冲突。
 
 on:
@@ -30,7 +30,7 @@ env:
 
 jobs:
   crc:
-    name: Build vmlinux + modules
+    name: Build vmlinux
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -162,14 +162,7 @@ jobs:
           grep -q '^CONFIG_CGROUP_PIDS=y' .config
           echo "cgroup limits enabled in .config"
 
-      - name: Patch WALT module include path
-        run: |
-          set -euxo pipefail
-          cd ws/common
-          printf '\nccflags-y += -I$(srctree)/kernel/sched/walt\n' >> kernel/sched/walt/Makefile
-          tail -3 kernel/sched/walt/Makefile
-
-      - name: Build vmlinux and modules
+      - name: Build vmlinux
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -178,11 +171,15 @@ jobs:
             KERNELRELEASE="6.6.144-4k-g01ee97578159" \
             KBUILD_BUILD_USER=nobody \
             KBUILD_BUILD_HOST=android-build
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules \
-            KERNELRELEASE="6.6.144-4k-g01ee97578159" \
-            KBUILD_BUILD_USER=nobody \
-            KBUILD_BUILD_HOST=android-build
-          ls -lh Module.symvers vmlinux System.map
+          ls -lh vmlinux System.map
+
+      - name: Extract exported symbol CRCs
+        run: |
+          set -euxo pipefail
+          python3 scripts/extract_vmlinux_crc.py ws/common/vmlinux > vmlinux-crc.txt
+          wc -l vmlinux-crc.txt
+          grep -q '^module_layout' vmlinux-crc.txt
+          head -3 vmlinux-crc.txt
 
       - name: Upload CRC data
         uses: actions/upload-artifact@v7
@@ -191,7 +188,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            ws/common/Module.symvers
+            vmlinux-crc.txt
             ws/common/System.map
             bootwork/stock.config
             ws/common/.config
