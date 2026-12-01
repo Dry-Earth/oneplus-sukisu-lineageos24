@@ -144,6 +144,17 @@ build 任务（约 13–20 分钟）
 
 cgroup / USB 变体用 `tag_suffix=-cgroup` / `-usb` 构建；USB 串口如果手动开启而没填 suffix，会**自动加 `-usb`**，不会覆盖默认版。
 
+想一次开启全部功能（cgroup + USB 串口 + BBR 默认），手动触发并设置 `tag_suffix=-full`：
+
+```
+enable_cgroup_limits=true
+enable_usb_serial=true
+enable_bbr_default=true
+tag_suffix=-full
+```
+
+`-full` 是正式 Release，但不占 Latest；定时任务不会自动发这个组合。
+
 定时任务每天跑两次：
 
 - `23 4 * * *`（北京时间 12:23）→ 默认版
