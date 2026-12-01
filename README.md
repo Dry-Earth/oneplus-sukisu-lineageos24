@@ -22,6 +22,7 @@
 - [基带分区备份与应急恢复](#-基带分区备份与应急恢复)
 - [辅助模块](#-辅助模块)
 - [全功能构建与真机验证](#-全功能构建与真机验证)
+- [致谢与第三方组件](#-致谢与第三方组件)
 - [常见问题（FAQ）](#-常见问题faq)
 - [版本历史](#-版本历史)
 
@@ -882,6 +883,24 @@ fastboot flash persist persist.img
 - A/B 机型的分区名可能带 `_a` / `_b`（如 `boot_a`）；`persist` / `modem` 一般不分槽。
 - 恢复前先确认 `boot` 是能开机的版本，否则修好基带也进不了系统，容易误判。
 - 本文只做备份/恢复，不涉及“解锁基带”“改 IMEI”等操作。
+
+---
+
+## 🙏 致谢与第三方组件
+
+本项目的构建脚本、配置、模块和文档由 Dry-Earth 编写，以 **GPL-2.0** 发布（见 [`LICENSE`](LICENSE)）。
+
+发布的 `boot.img` / AnyKernel3 包含以下开源组件，它们仍归各自作者所有：
+
+- LineageOS 内核（GPL-2.0）
+- SukiSU Nova（GPL-3.0）
+- SUSFS（GPL-2.0）
+- Droidspaces 补丁（GPL-3.0）
+- NTsync / cgroup limits 补丁（MIT）
+- AnyKernel3（见 `LICENSES/AnyKernel3.txt`）
+
+完整的组件清单、钉定 commit、许可证文本和对应源码获取方式见
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ---
 
