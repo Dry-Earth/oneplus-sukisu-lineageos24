@@ -5,6 +5,12 @@ name: CRC test (cgroup limits kABI)
 #   2. 额外开启 CONFIG_CFS_BANDWIDTH / CONFIG_CGROUP_PIDS
 #   3. 编译 vmlinux，提取导出符号 CRC
 # 然后本地拿它和手机里 vendor 模块的 __versions 对比，统计 CRC 冲突。
+#
+# 模式：
+#   stock                    纯官方配置（基线）
+#   droidspaces              容器支持（当前正式版配置）
+#   droidspaces-cgroup       容器 + 两个 cgroup 限制，不做任何修复（预期大量失配）
+#   droidspaces-cgroup-kabi  容器 + 两个 cgroup 限制 + Goldzxcbug 的 kABI 修复补丁
 
 on:
   workflow_dispatch:
@@ -27,6 +33,8 @@ env:
   MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
   CLANG_REV: clang-r596125
   CLANG_SHA: 29182889399818f97baa65ea238c80e8117981eb
+  CGROUP_KABI_REPO: Goldzxcbug/Droidspaces_Kernel_patch
+  CGROUP_KABI_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
 
 jobs:
   crc:
@@ -36,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [stock, droidspaces, droidspaces-cgroup]
+        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi]
     steps:
       - name: Free disk space
         run: |
@@ -125,6 +133,21 @@ jobs:
           patch -p1 --forward < /tmp/droidspaces-sysvipc.patch
           grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' include/linux/sched.h
 
+      - name: Apply cgroup limits kABI patch (experimental)
+        if: matrix.mode == 'droidspaces-cgroup-kabi'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          gh api "repos/${CGROUP_KABI_REPO}/contents/cgroup_limits/fix_cgroup_limits_kabi_6.6.89.patch?ref=${CGROUP_KABI_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/cgroup-kabi.patch
+          grep -q 'CGROUP_SUBSYS_COUNT_ACTIVE' /tmp/cgroup-kabi.patch
+          python3 scripts/apply_cgroup_kabi_patch.py ws/common /tmp/cgroup-kabi.patch
+          grep -q 'pids_cgrp_id' ws/common/include/linux/cgroup-defs.h
+          grep -q 'cfs_rq_bandwidth' ws/common/kernel/sched/sched.h
+          test -z "$(find ws/common -name '*.rej' -print -quit)"
+          test -z "$(find ws/common -name '*.orig' -print -quit)"
+
       - name: Download official boot.img and magiskboot
         run: |
           set -euxo pipefail
@@ -169,6 +192,10 @@ jobs:
               args+=(--fragment config/hummer_droidspaces.config
                      --fragment config/hummer_cgroup_test.config)
               ;;
+            droidspaces-cgroup-kabi)
+              args+=(--fragment config/hummer_droidspaces.config
+                     --fragment config/hummer_cgroup_test.config)
+              ;;
             *)
               echo "unknown mode: ${MODE}"
               exit 1
@@ -177,7 +204,7 @@ jobs:
           python3 scripts/prepare_config.py "${args[@]}"
           cd ws/common
           make ARCH=arm64 LLVM=1 olddefconfig
-          if [ "${MODE}" = "droidspaces-cgroup" ]; then
+          if [ "${MODE}" = "droidspaces-cgroup" ] || [ "${MODE}" = "droidspaces-cgroup-kabi" ]; then
             grep -q '^CONFIG_CFS_BANDWIDTH=y' .config
             grep -q '^CONFIG_CGROUP_PIDS=y' .config
             echo "cgroup limits enabled"
