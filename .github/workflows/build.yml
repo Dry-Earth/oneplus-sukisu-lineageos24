@@ -733,7 +733,7 @@ jobs:
               CONFIG_USB_SERIAL_CP210X CONFIG_USB_SERIAL_PL2303"
           fi
           if [ "${ENABLE_BBR_DEFAULT}" = "true" ]; then
-            opts="${opts} CONFIG_TCP_CONG_BBR"
+            opts="${opts} CONFIG_TCP_CONG_BBR CONFIG_DEFAULT_BBR"
           fi
           for opt in ${opts}; do
             grep -q "^${opt}=y" .config || {
@@ -841,6 +841,8 @@ jobs:
               })
           if os.environ.get("ENABLE_BBR_DEFAULT") == "true":
               expected_value.update({
+                  "CONFIG_DEFAULT_BBR": "y",
+                  "CONFIG_DEFAULT_CUBIC": "n",
                   "CONFIG_DEFAULT_TCP_CONG": '"bbr"',
               })
           # Kconfig 计算出来的符号，不写进 .config，允许缺失/变化

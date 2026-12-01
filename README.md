@@ -452,7 +452,7 @@ BBR_SLOW_START_AFTER_IDLE=0
 
 ### 编译期默认 BBR
 
-不想装模块、希望开机即 BBR，用 `enable_bbr_default=true` 构建。只改 `CONFIG_DEFAULT_TCP_CONG` 字符串，不涉及结构体，kABI / 模块 CRC 不受影响。
+不想装模块、希望开机即 BBR，用 `enable_bbr_default=true` 构建。它只是把 Kconfig 的默认算法选择切到 `DEFAULT_BBR`（`CONFIG_DEFAULT_TCP_CONG` 是推导出来的字符串），不涉及结构体，kABI / 模块 CRC 不受影响。
 
 ---
 
