@@ -21,6 +21,7 @@
 - [刷入指南](#-刷入指南)
 - [基带分区备份与应急恢复](#-基带分区备份与应急恢复)
 - [辅助模块](#-辅助模块)
+- [全功能构建与真机验证](#-全功能构建与真机验证)
 - [常见问题（FAQ）](#-常见问题faq)
 - [版本历史](#-版本历史)
 
@@ -467,6 +468,72 @@ BBR_SLOW_START_AFTER_IDLE=0
 
 ---
 
+## 🧪 全功能构建与真机验证
+
+记录"全部开启"版本（`-full`）从编译到真机的验证路径。
+
+### 编译时做了什么
+
+| 功能 | 构建动作 | 校验点 |
+|---|---|---|
+| cgroup 限制 | `fix_cgroup_limits_kabi_6.6.89.patch` + `scripts/apply_cgroup_kabi_patch.py` 重定位 + `hummer_cgroup_test.config` | `pids_cgrp_id` / `CGROUP_SUBSYS_COUNT_ACTIVE` / `cfs_rq_bandwidth` / `CONFIG_CFS_BANDWIDTH=y` |
+| NTsync | `ntsync_base.patch` + `ntsync_compat_android15-6.6.patch` + `hummer_ntsync.config` | `drivers/misc/ntsync.c` / `CONFIG_NTSYNC=y` |
+| TTL / NTFS3 | `hummer_extras.config` | `CONFIG_NETFILTER_XT_TARGET_HL=y` / `CONFIG_NTFS3_FS=y` |
+| USB 串口 | `hummer_usbserial.config` | `USB_SERIAL` + `CH341` / `CP210X` / `PL2303` |
+| BBR 默认 | `hummer_bbr.config`（选 `DEFAULT_BBR` + `DEFAULT_FQ`） | `DEFAULT_TCP_CONG="bbr"` / `DEFAULT_NET_SCH="fq"` |
+| 辅助模块 | `modules/ntsync`、`modules/bbr` 打 zip | 随 Release 上传 |
+
+### CRC 结果
+
+| 配置 | 模块 CRC |
+|---|---|
+| 容器 + 扩展（TTL / NTFS3 / USB 串口） | **0 / 593** |
+| 容器 + cgroup kABI 补丁 | **0 / 593** |
+| 容器 + NTsync | **0 / 593** |
+
+`-full` 是三者组合，没有单独跑一次矩阵，但每项都是 0 变化；真机 `dmesg` 也没有任何 `disagrees about version`。
+
+### 真机验证（`-full` 内核）
+
+```bash
+# 内核配置
+zcat /proc/config.gz | grep -E 'CFS_BANDWIDTH|CGROUP_PIDS|NTSYNC|NTFS3|TARGET_HL|USB_SERIAL_CH341|DEFAULT_TCP_CONG'
+
+# BBR
+cat /proc/sys/net/ipv4/tcp_congestion_control    # bbr
+cat /proc/sys/net/core/default_qdisc             # fq（旧版 -full 可能仍是 pfifo_fast）
+
+# 容器
+droidspaces check
+cat /sys/fs/cgroup/cgroup.controllers            # 应包含 pids
+ls /dev/cpuctl | grep cfs_quota
+
+# NTsync / TTL / NTFS3
+ls -lZ /dev/ntsync
+grep -w TTL /proc/net/ip_tables_targets
+grep -w ntfs3 /proc/filesystems
+
+# USB 串口
+ls /sys/bus/usb-serial/drivers                   # ch341-uart cp210x pl2303
+```
+
+实测结果：
+
+- SUSFS v2.4.0 / KernelSU 正常
+- Droidspaces `check` 全绿
+- cgroup 限制：`--cpus=0.5` → `50000/100000`，`--pids-limit=64` → `pids.max=64`
+- NTsync `/dev/ntsync`、TTL target、NTFS3、CH341/CP210x/PL2303 驱动全部注册
+- 关键模块（`msm_drm` / `msm_kgsl` / `qca_cld3_*` / `sched_walt`）全部加载
+- 0 条 CRC 拒绝，0 次 BUG/panic
+
+### 已知细节
+
+- `CONFIG_DEFAULT_TCP_CONG` / `CONFIG_DEFAULT_NET_SCH` 是 Kconfig choice 推导出来的字符串，构建时必须选 `DEFAULT_BBR` / `DEFAULT_FQ`，不能直接赋值。
+- 早期 `-full` 构建只改了 `DEFAULT_TCP_CONG`，默认 qdisc 仍是 `pfifo_fast`；`hummer_bbr.config` 已补上 `DEFAULT_FQ`，之后的 BBR 构建默认就是 `fq`。
+- CI 的 clang 下载增加了 `gzip -t` 完整性校验和整体重试，避免下载截断导致 `tar` 失败。
+
+---
+
 ## 🔒 CVE-2026-43499（用户命名空间）
 
 该 CVE 位于 `rtmutex` 的 proxy-lock 路径，影响启用 user namespace 的内核。我们的 `6.6.144` **已经包含上游 stable 回合的修复**：
@@ -836,6 +903,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（全功能验证 / CI 稳健性）**：README 增加全功能编译路径与真机验证记录；BBR 默认队列改为 `fq`；CI clang 下载增加 `gzip -t` 校验和整体重试。
 - **2026-12-02（仓库独立 / 定时调整）**：迁移到 `Dry-Earth/oneplus-sukisu-lineageos24`，历史重写为纯 Dry-Earth（无上游提交）；定时改为北京时间 18:00 默认版 / 19:00 cgroup 变体，与旧 fork 错开。
 - **2026-12-01（辅助模块 / BBR）**：Release 附带 `NTsync-perm.zip`（`/dev/ntsync` relabel + `untrusted_app` sepolicy）和 `BBR-enable.zip`（运行时切 BBR + 调参）；新增 `enable_bbr_default` 构建开关。
 - **2026-12-01（扩展功能）**：新增 `enable_extras`（默认开：TTL target / NTFS3）和 `enable_usb_serial`（可选：CH341 / CP210x / PL2303）；USB 版自动使用 `-usb` tag，不占 Latest。nftables 经实测会改 `struct net` 布局、431 个原厂模块 CRC 失配，**不启用**。
