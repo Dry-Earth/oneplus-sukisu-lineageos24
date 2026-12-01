@@ -733,7 +733,7 @@ jobs:
               CONFIG_USB_SERIAL_CP210X CONFIG_USB_SERIAL_PL2303"
           fi
           if [ "${ENABLE_BBR_DEFAULT}" = "true" ]; then
-            opts="${opts} CONFIG_TCP_CONG_BBR CONFIG_DEFAULT_BBR"
+            opts="${opts} CONFIG_TCP_CONG_BBR CONFIG_DEFAULT_BBR CONFIG_NET_SCH_DEFAULT CONFIG_DEFAULT_FQ"
           fi
           for opt in ${opts}; do
             grep -q "^${opt}=y" .config || {
@@ -762,7 +762,8 @@ jobs:
           fi
           if [ "${ENABLE_BBR_DEFAULT}" = "true" ]; then
             grep -q '^CONFIG_DEFAULT_TCP_CONG="bbr"$' .config
-            echo "BBR is the default congestion control"
+            grep -q '^CONFIG_DEFAULT_NET_SCH="fq"$' .config
+            echo "BBR + fq are the defaults"
           fi
           # 页大小 / 页表级别必须与官方 boot.img 的 config 完全一致（vendor_dlkm ABI）
           for sym in CONFIG_ARM64_4K_PAGES CONFIG_ARM64_16K_PAGES CONFIG_ARM64_64K_PAGES CONFIG_PGTABLE_LEVELS; do
@@ -844,6 +845,10 @@ jobs:
                   "CONFIG_DEFAULT_BBR": "y",
                   "CONFIG_DEFAULT_CUBIC": "n",
                   "CONFIG_DEFAULT_TCP_CONG": '"bbr"',
+                  "CONFIG_NET_SCH_DEFAULT": "y",
+                  "CONFIG_DEFAULT_FQ": "y",
+                  "CONFIG_DEFAULT_PFIFO_FAST": "n",
+                  "CONFIG_DEFAULT_NET_SCH": '"fq"',
               })
           # Kconfig 计算出来的符号，不写进 .config，允许缺失/变化
           computed = {"CONFIG_MODULE_SCMVERSION", "CONFIG_RUST_IS_AVAILABLE"}
