@@ -48,6 +48,10 @@ on:
         description: "集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置）"
         type: boolean
         default: true
+      enable_cgroup_limits:
+        description: "实验：启用 CFS_BANDWIDTH / CGROUP_PIDS（--cpus / --pids-limit，需真机验证）"
+        type: boolean
+        default: false
       tag_suffix:
         description: "可选：Release tag 后缀（例如 -droidspaces-test，用于验证构建，不影响稳定版资产）"
         required: false
@@ -108,6 +112,7 @@ jobs:
       devicetrees_sha: ${{ steps.meta.outputs.devicetrees_sha }}
       susfs: ${{ steps.meta.outputs.susfs }}
       droidspaces: ${{ steps.meta.outputs.droidspaces }}
+      cgroup_limits: ${{ steps.meta.outputs.cgroup_limits }}
       sukisu_ref: ${{ steps.sukisu.outputs.driver_ref }}
       sukisu_tag: ${{ steps.sukisu.outputs.tag }}
       sukisu_apk_url: ${{ steps.sukisu.outputs.apk_url }}
@@ -126,15 +131,25 @@ jobs:
           BUILD_DATE: ${{ inputs.build_date }}
           ENABLE_SUSFS: ${{ inputs.enable_susfs }}
           ENABLE_DROIDSPACES: ${{ inputs.enable_droidspaces }}
+          ENABLE_CGROUP_LIMITS: ${{ inputs.enable_cgroup_limits }}
           TAG_SUFFIX: ${{ inputs.tag_suffix }}
           DEVICE: ${{ env.DEVICE }}
           LOS_VERSION: ${{ env.LOS_VERSION }}
         run: |
           set -euo pipefail
-          # schedule 没有 inputs，默认开 SUSFS、开容器支持
+          # schedule 没有 inputs，默认开 SUSFS、开容器支持、不开实验性 cgroup 限制
           if [ -z "${ENABLE_SUSFS}" ]; then ENABLE_SUSFS=true; fi
           if [ -z "${ENABLE_DROIDSPACES}" ]; then ENABLE_DROIDSPACES=true; fi
-          export ENABLE_SUSFS ENABLE_DROIDSPACES TAG_SUFFIX
+          if [ -z "${ENABLE_CGROUP_LIMITS}" ]; then ENABLE_CGROUP_LIMITS=false; fi
+          if [ "${ENABLE_CGROUP_LIMITS}" = "true" ] && [ "${ENABLE_DROIDSPACES}" != "true" ]; then
+            echo "::error::enable_cgroup_limits requires enable_droidspaces"
+            exit 1
+          fi
+          if [ "${ENABLE_CGROUP_LIMITS}" = "true" ] && [ -z "${TAG_SUFFIX}" ]; then
+            echo "::error::enable_cgroup_limits is experimental; set tag_suffix (e.g. -cgroup-kabi-test)"
+            exit 1
+          fi
+          export ENABLE_SUSFS ENABLE_DROIDSPACES ENABLE_CGROUP_LIMITS TAG_SUFFIX
           python3 scripts/resolve_build.py
 
       - name: Resolve latest official SukiSU Nova release
@@ -217,6 +232,7 @@ jobs:
       TAG: ${{ needs.resolve.outputs.tag }}
       ENABLE_SUSFS: ${{ needs.resolve.outputs.susfs }}
       ENABLE_DROIDSPACES: ${{ needs.resolve.outputs.droidspaces }}
+      ENABLE_CGROUP_LIMITS: ${{ needs.resolve.outputs.cgroup_limits }}
       TAG_SUFFIX: ${{ inputs.tag_suffix }}
       SUKISU_REF: ${{ needs.resolve.outputs.sukisu_ref }}
       SUKISU_TAG: ${{ needs.resolve.outputs.sukisu_tag }}
@@ -366,6 +382,23 @@ jobs:
           cd ws/common
           patch -p1 --forward < /tmp/droidspaces-sysvipc.patch
           grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' include/linux/sched.h
+
+      - name: Apply cgroup limits kABI patch (experimental)
+        if: ${{ needs.resolve.outputs.cgroup_limits == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CGROUP_KABI_REPO: Goldzxcbug/Droidspaces_Kernel_patch
+          CGROUP_KABI_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
+        run: |
+          set -euxo pipefail
+          gh api "repos/${CGROUP_KABI_REPO}/contents/cgroup_limits/fix_cgroup_limits_kabi_6.6.89.patch?ref=${CGROUP_KABI_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/cgroup-kabi.patch
+          grep -q 'CGROUP_SUBSYS_COUNT_ACTIVE' /tmp/cgroup-kabi.patch
+          python3 scripts/apply_cgroup_kabi_patch.py ws/common /tmp/cgroup-kabi.patch
+          grep -q 'pids_cgrp_id' ws/common/include/linux/cgroup-defs.h
+          grep -q 'cfs_rq_bandwidth' ws/common/kernel/sched/sched.h
+          test -z "$(find ws/common -name '*.rej' -print -quit)"
+          echo "cgroup limits kABI patch applied"
 
       - name: Fix SUSFS setprocattr so app and WebView setcon keep working
         if: ${{ needs.resolve.outputs.susfs == 'true' }}
@@ -529,6 +562,7 @@ jobs:
         env:
           FRAGMENT: ${{ needs.resolve.outputs.susfs == 'true' && 'config/hummer_sukisu_susfs.config' || 'config/hummer_sukisu.config' }}
           ENABLE_DROIDSPACES: ${{ needs.resolve.outputs.droidspaces }}
+          ENABLE_CGROUP_LIMITS: ${{ needs.resolve.outputs.cgroup_limits }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -541,6 +575,9 @@ jobs:
           if [ "${ENABLE_DROIDSPACES}" = "true" ]; then
             args+=(--fragment config/hummer_droidspaces.config)
           fi
+          if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
+            args+=(--fragment config/hummer_cgroup_test.config)
+          fi
           python3 scripts/prepare_config.py "${args[@]}"
           cd ws/common
           make ARCH=arm64 LLVM=1 olddefconfig
@@ -549,6 +586,7 @@ jobs:
         env:
           LOCALVERSION_VALUE: ${{ steps.release.outputs.localversion }}
           ENABLE_DROIDSPACES: ${{ needs.resolve.outputs.droidspaces }}
+          ENABLE_CGROUP_LIMITS: ${{ needs.resolve.outputs.cgroup_limits }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -573,6 +611,9 @@ jobs:
               CONFIG_IP_SET_HASH_IP CONFIG_IP_SET_HASH_NET \
               CONFIG_NETFILTER_XT_SET CONFIG_TMPFS_POSIX_ACL"
           fi
+          if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
+            opts="${opts} CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS"
+          fi
           for opt in ${opts}; do
             grep -q "^${opt}=y" .config || {
               echo "::error::missing ${opt} in .config"
@@ -582,8 +623,13 @@ jobs:
           done
           if [ "${ENABLE_DROIDSPACES}" = "true" ]; then
             grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' include/linux/sched.h
-            # GKI: 这两项会破坏 kABI（vendor 模块 CRC 失配），必须保持关闭
-            if grep -q '^CONFIG_CFS_BANDWIDTH=y' .config || grep -q '^CONFIG_CGROUP_PIDS=y' .config; then
+            if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
+              # 实验模式：补丁必须真正改变了 cgroup/sched 结构
+              grep -q 'pids_cgrp_id' include/linux/cgroup-defs.h
+              grep -q 'CGROUP_SUBSYS_COUNT_ACTIVE' include/linux/cgroup-defs.h
+              grep -q 'cfs_rq_bandwidth' kernel/sched/sched.h
+              echo "cgroup limits kABI patch verified in tree"
+            elif grep -q '^CONFIG_CFS_BANDWIDTH=y' .config || grep -q '^CONFIG_CGROUP_PIDS=y' .config; then
               echo "::error::CONFIG_CFS_BANDWIDTH / CONFIG_CGROUP_PIDS must stay off on GKI"
               exit 1
             fi
@@ -643,6 +689,11 @@ jobs:
                   # 由 NETFILTER_XT_TARGET_LOG / IP6_NF_TARGET_MASQUERADE 级联选中
                   "CONFIG_NF_LOG_SYSLOG": "y",
                   "CONFIG_NF_LOG_IPV6": "y",
+              })
+          if os.environ.get("ENABLE_CGROUP_LIMITS") == "true":
+              expected_value.update({
+                  "CONFIG_CFS_BANDWIDTH": "y",
+                  "CONFIG_CGROUP_PIDS": "y",
               })
           # Kconfig 计算出来的符号，不写进 .config，允许缺失/变化
           computed = {"CONFIG_MODULE_SCMVERSION", "CONFIG_RUST_IS_AVAILABLE"}
@@ -770,6 +821,7 @@ jobs:
             echo "susfs_enabled: ${ENABLE_SUSFS}"
             echo "susfs_commit: ${SUSFS_COMMIT}"
             echo "droidspaces_enabled: ${ENABLE_DROIDSPACES}"
+            echo "cgroup_limits_enabled: ${ENABLE_CGROUP_LIMITS}"
             echo "toolchain: ${CLANG_REV}"
             echo "manager_apk: SukiSU-Nova-manager.apk"
             echo "manager_apk_sha256: ${SUKISU_APK_SHA256}"
@@ -779,7 +831,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: hummer-${{ needs.resolve.outputs.variant }}-${{ needs.resolve.outputs.date }}${{ needs.resolve.outputs.droidspaces == 'true' && '-droidspaces' || '' }}
+          name: hummer-${{ needs.resolve.outputs.variant }}-${{ needs.resolve.outputs.date }}${{ needs.resolve.outputs.droidspaces == 'true' && '-droidspaces' || '' }}${{ needs.resolve.outputs.cgroup_limits == 'true' && '-cgroup' || '' }}
           if-no-files-found: error
           retention-days: 14
           path: |
@@ -805,6 +857,9 @@ jobs:
           if [ "${ENABLE_DROIDSPACES}" = "true" ]; then
             title="${title} + Droidspaces"
           fi
+          if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
+            title="${title} + cgroup limits"
+          fi
           if [ -n "${TAG_SUFFIX:-}" ]; then
             title="${title} (${TAG_SUFFIX#-})"
           fi
@@ -820,6 +875,7 @@ jobs:
           - SukiSU Nova: ${SUKISU_TAG}（驱动 ${SUKISU_REF} @ ${SUKISU_COMMIT}）
           - SUSFS: $( [ "${ENABLE_SUSFS}" = "true" ] && echo "v2.4.0 (${SUSFS_COMMIT})" || echo "未启用" )
           - 容器支持: $( [ "${ENABLE_DROIDSPACES}" = "true" ] && echo "Droidspaces（SYSVIPC kABI 补丁 + namespace/netfilter 配置）" || echo "未启用" )
+          - cgroup 限制: $( [ "${ENABLE_CGROUP_LIMITS}" = "true" ] && echo "已启用 CFS_BANDWIDTH / CGROUP_PIDS（实验，含 cgroup-limits kABI 补丁；请先做真机回归）" || echo "未启用" )
           - 工具链: ${CLANG_REV}
           - 管理器: SukiSU-Nova-manager.apk (${SUKISU_APK_SHA256})
 

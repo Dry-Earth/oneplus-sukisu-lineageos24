@@ -73,6 +73,7 @@
 | `sukisu_ref` | `latest` | SukiSU 分支/标签；`latest` 跟随官方最新 release。开启 SUSFS 时强制用 `builtin-new` |
 | `susfs_commit` | `b41077f9...` | SUSFS 补丁 commit（`gki-android15-6.6`） |
 | `enable_droidspaces` | `true` | 是否集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置） |
+| `enable_cgroup_limits` | `false` | 实验：启用 `CFS_BANDWIDTH` / `CGROUP_PIDS`（`--cpus` / `--pids-limit`），自动应用 cgroup-limits kABI 补丁。**必须配合 `tag_suffix`**，否则拒绝运行 |
 | `tag_suffix` | 空 | Release tag 后缀，例如 `-droidspaces-test`；用于验证构建，不影响稳定版资产 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
@@ -91,6 +92,7 @@ build 任务（约 13–20 分钟）
  ├─ 按 commit 检出 kernel、modules、devicetrees（去掉 .git，避免版本串多 "+"）
  ├─ 克隆 SukiSU Nova 驱动并软链到 drivers/kernelsu
  ├─ [SUSFS] 拉 susfs4ksu 补丁 → 打 50 补丁 → 应用两处修复（见下文）
+ ├─ [容器] SYSVIPC kABI 补丁；[cgroup 限制] 追加 cgroup-limits kABI 补丁
  ├─ 下载官方 boot.img（带 sha256 校验）
  ├─ 用 magiskboot 解包 + extract-ikconfig 提取真实 .config（含 BTF）
  ├─ 合并 config/hummer_sukisu[_susfs].config → olddefconfig
@@ -420,6 +422,8 @@ Droidspaces 官方文档明确说，GKI 上开启 `CONFIG_CFS_BANDWIDTH`（`--cp
 - `NTsync/`、`CVE-UserNS/`：与本项目无关
 
 **工具用法**：Actions → `CRC test (cgroup limits kABI)` → Run workflow，会并行构建四个变体并上传各自的 `vmlinux-crc.txt`；本地用 `scripts/compare_vmlinux_crc.py` 对比设备模块。
+
+要生成可刷入的验证内核：Actions → `Build hummer kernel` → Run workflow，设置 `enable_cgroup_limits=true`、`tag_suffix=-cgroup-kabi-test`、`publish_release=true`。构建会应用补丁、开启两个限制，并发布成 prerelease（不会覆盖稳定版）。
 
 ---
 
