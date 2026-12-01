@@ -412,8 +412,28 @@ Droidspaces 官方文档明确说，GKI 上开启 `CONFIG_CFS_BANDWIDTH`（`--cp
 
 - 要求 KMI 冻结时这两个选项为 `n`（我们的官方 config 符合）；已开启的内核不能套用
 - 上游目标是 6.6.89 OnePlus 13。我们在 LineageOS 6.6.144 上实测：13 个文件全部应用成功，只有 `include/linux/cgroup-defs.h` 一个 hunk 需要重定位（我们的内核多插了 `CSS_COUNTERS_SIZE` / `CGROUP_ROOT_BACKPORT_PADDING_SIZE` 宏），由 `scripts/apply_cgroup_kabi_patch.py` 用锚点处理
-- CRC 只覆盖 ABI 类型，不覆盖调度器运行时行为。1755 行调度器改动仍需真机验证（`droidspaces check`、`--cpus`、`--pids-limit`、显示/GPU/Wi-Fi 回归）
-- 因此**默认配置仍不启用**这两个选项；要等真机验证通过再考虑
+- CRC 只覆盖 ABI 类型，不覆盖调度器运行时行为。1755 行调度器改动已通过真机验证（见下），但仍建议继续观察调度、续航与偶发卡顿
+- 因此**默认配置仍不启用**这两个选项；验证通过后再决定是否合入稳定版
+
+**真机验证（2026-12-01，OnePlus Ace 5 Pro / hummer）**：
+
+用 `enable_cgroup_limits=true` + `tag_suffix=-cgroup-kabi-test` 构建并刷入（boot `796de867…`）：
+
+| 检查项 | 结果 |
+|---|---|
+| 内核 | `6.6.144-4k-g01ee97578159 #1 SMP PREEMPT Tue Dec 1 09:41:20 UTC 2026`（与构建时间一致） |
+| 模块 CRC 拒绝 | `dmesg \| grep "disagrees about version"` 无输出 |
+| 关键模块 | `msm_drm` / `msm_kgsl` / `qca_cld3_peach_v2` / `oplus_chg_v2` / `sched_walt` 全部加载 |
+| WALT | `sched_walt`（479232 字节）正常加载，未因调度器补丁失败 |
+| BUG / Oops | 0 |
+| SUSFS | `susfs is initialized! version: v2.4.0`，KernelSU 扩展注册成功 |
+| `droidspaces check` | CPU limit / CPU accounting / Process limit 三项由红变绿，全部 ✓ |
+| CPU 限制 | 容器 `--cpus=0.5` → 宿主机 `cpu.cfs_quota_us=50000`、`cpu.cfs_period_us=100000`；压测 4 秒后 `nr_throttled=73/112`、`throttled_time≈3.37s` |
+| PID 限制 | 容器 `--pids-limit=64` → `pids.max=64`，容器内 `nproc=1` |
+| Wi-Fi / 显示 / 充电 | 正常（Wi-Fi 已连接，电池 30.3°C） |
+| taint | 4608，与稳定版一致（`pmic_arb_wait_for_done` WARN + OOT 模块） |
+
+注意：`--cpus` / `--pids-limit` 会写进容器的 `container.config`（`cpu_quota` / `cpu_period` / `pids_limit`），不需要时删掉这三行即可。
 
 **关于该仓库的其他补丁**：
 
@@ -498,7 +518,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 ## 📝 版本历史
 
 - **2026-12-01（容器支持 / kABI 验证）**：主 workflow 增加 `enable_droidspaces`（默认开启），应用 SYSVIPC kABI 补丁 + 容器配置；新增 `crc-test.yml` 做模块 CRC 对照，实测 `CFS_BANDWIDTH` / `CGROUP_PIDS` 会导致 524/593 个原厂模块 CRC 失配，保持关闭。Droidspaces 容器（Kali、NAT、IPv6、macvlan）已真机验证。
-- **2026-12-01（cgroup 限制 kABI 复验）**：增加第 4 个 CRC 模式，验证 `Goldzxcbug/Droidspaces_Kernel_patch` 的 `cgroup_limits` 补丁。结果：加补丁后 593 个原厂模块 **0 失配**，5976 个受影响符号的 CRC 全部还原到 stock 值。补丁尚未真机验证，两个限制仍未默认启用。
+- **2026-12-01（cgroup 限制 kABI 复验）**：增加第 4 个 CRC 模式，验证 `Goldzxcbug/Droidspaces_Kernel_patch` 的 `cgroup_limits` 补丁。结果：加补丁后 593 个原厂模块 **0 失配**，5976 个受影响符号的 CRC 全部还原到 stock 值。真机刷入验证通过：模块全部加载、`droidspaces check` 的 CPU/PID 限制两项转绿、`--cpus=0.5` 实际触发 CFS 限流、`--pids-limit=64` 生效。默认仍不启用。
 - **2026-11-29（SukiSU 迁移 / 首个正式 Release）**：主 workflow 从 FinaSU 切换到官方 SukiSU Nova；管理器固定官方 release APK；SUSFS 改为可选开关；支持 `boot_img_url`；修复 SUSFS `setprocattr` 导致 WebView/WebUI 白屏（`isolated_app` 收到 `EINVAL`）。真机验证 root / WebUI / SUSFS / 重启持久性全部通过。
 - **2026-11-29**：SUSFS 更新到 `b41077f9`，修复 `sus_path` 对 isolated process 的错误逻辑。
 - **2026-11-28**：workflow 改为从官方 `build-manifest.xml` 自动解析 kernel / modules / devicetrees commit，并从官方 `boot.img` 提取配置；支持每日定时构建与自动 Release。
