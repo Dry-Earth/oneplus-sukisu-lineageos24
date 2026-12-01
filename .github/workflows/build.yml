@@ -1,0 +1,549 @@
+name: Build hummer kernel (LineageOS 24 + FinaSU + SUSFS)
+
+# 全自动构建：
+#   1. 从官方 build-manifest.xml 解析内核 / modules / devicetrees 的精确 commit
+#   2. 从同一次构建的官方 boot.img 提取真实 .config（含 BTF）
+#   3. 叠加 FinaSU v1.7.0（内置，SUSFS Inline）+ SUSFS v2.4.0
+#   4. 用官方 clang r596125 编译 Image，打包 AnyKernel3 + boot.img
+#   5. 发布 Release
+#
+# 触发方式：
+#   - 手动：填 build_date（如 20261127）或 manifest_url，留空则取最新 24.0 nightly
+#   - 定时：每天检查一次，有新 nightly 就自动编、自动发 Release
+#
+# 注意：内核 commit 必须和手机当前 ROM 的 nighty 对应。先 OTA 到同一版本再刷内核。
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_date:
+        description: "LineageOS 构建日期 YYYYMMDD（留空 = 最新 24.0 nightly）"
+        required: false
+        default: ""
+      manifest_url:
+        description: "可选：build-manifest.xml 完整链接（优先于 build_date）"
+        required: false
+        default: ""
+      finasu_ref:
+        description: "FinaSU tag/分支"
+        required: false
+        default: "v1.7.0"
+      susfs_commit:
+        description: "SUSFS commit（gki-android15-6.6）"
+        required: false
+        default: "f98f08223bbf469cc0a1542166383d253557fc32"
+      manager_size:
+        description: "FinaSU 管理器签名证书 DER 长度（hex）"
+        required: false
+        default: "0x2cc"
+      manager_hash:
+        description: "FinaSU 管理器签名证书 SHA-256"
+        required: false
+        default: "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
+      manager_apk_url:
+        description: "FinaSU 管理器 APK 下载地址（仅用于附带 Release）"
+        required: false
+        default: "https://github.com/LyraVoid/FinaSU/releases/download/v1.7.0/FinaSU_v1.7.0_33224-release.apk"
+      publish_release:
+        description: "是否创建 GitHub Release"
+        type: boolean
+        default: true
+      force:
+        description: "即使该构建的 Release 已存在也重新编译"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "23 4 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hummer-finasu-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEVICE: hummer
+  LOS_VERSION: "24.0"
+  LOS_BRANCH: lineage-24.0
+  KERNEL_REPO: LineageOS/android_kernel_oneplus_sm8750
+  MODULES_REPO: LineageOS/android_kernel_oneplus_sm8750-modules
+  DEVICETREES_REPO: LineageOS/android_kernel_oneplus_sm8750-devicetrees
+  CLANG_REV: clang-r596125
+  CLANG_SHA: 29182889399818f97baa65ea238c80e8117981eb
+  MAGISK_APK_URL: https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk
+  AK3_REPO: https://github.com/osm0sis/AnyKernel3.git
+
+jobs:
+  resolve:
+    name: Resolve LineageOS build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      device: ${{ steps.meta.outputs.device }}
+      date: ${{ steps.meta.outputs.date }}
+      tag: ${{ steps.meta.outputs.tag }}
+      manifest_url: ${{ steps.meta.outputs.manifest_url }}
+      boot_url: ${{ steps.meta.outputs.boot_url }}
+      boot_sha256: ${{ steps.meta.outputs.boot_sha256 }}
+      kernel_sha: ${{ steps.meta.outputs.kernel_sha }}
+      modules_sha: ${{ steps.meta.outputs.modules_sha }}
+      devicetrees_sha: ${{ steps.meta.outputs.devicetrees_sha }}
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+
+      - name: Resolve manifest, boot.img and kernel revisions
+        id: meta
+        env:
+          MANIFEST_URL: ${{ inputs.manifest_url }}
+          BUILD_DATE: ${{ inputs.build_date }}
+          DEVICE: ${{ env.DEVICE }}
+          LOS_VERSION: ${{ env.LOS_VERSION }}
+        run: |
+          set -euo pipefail
+          python3 scripts/resolve_build.py
+
+      - name: Skip when this build already has a release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "${FORCE}" = "true" ]; then
+            echo "force=true, rebuilding"
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists, nothing to do."
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+  build:
+    name: Build kernel
+    needs: resolve
+    if: ${{ needs.resolve.outputs.skip != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      DEVICE: ${{ needs.resolve.outputs.device }}
+      BUILD_DATE: ${{ needs.resolve.outputs.date }}
+      MANIFEST_URL: ${{ needs.resolve.outputs.manifest_url }}
+      BOOT_URL: ${{ needs.resolve.outputs.boot_url }}
+      BOOT_SHA256: ${{ needs.resolve.outputs.boot_sha256 }}
+      KERNEL_SHA: ${{ needs.resolve.outputs.kernel_sha }}
+      MODULES_SHA: ${{ needs.resolve.outputs.modules_sha }}
+      DEVICETREES_SHA: ${{ needs.resolve.outputs.devicetrees_sha }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - name: Free disk space
+        run: |
+          set -euxo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
+
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev dwarves zip unzip \
+            lz4 bzip2 xz-utils zstd build-essential python3 cpio rsync
+          pahole --version
+
+      - name: Restore clang r596125
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: clang-stock
+          key: ${{ runner.os }}-clang-${{ env.CLANG_REV }}-${{ env.CLANG_SHA }}-v1
+
+      - name: Download clang r596125
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
+          ok=0
+          for url in \
+            "${base}/${CLANG_SHA}/${CLANG_REV}.tar.gz" \
+            "${base}/refs/heads/android17-release/${CLANG_REV}.tar.gz" \
+            "${base}/refs/heads/android17-qpr1-release/${CLANG_REV}.tar.gz" \
+            "${base}/refs/heads/android17-qpr2-release/${CLANG_REV}.tar.gz"; do
+            echo "==> ${url}"
+            if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
+              rm -rf clang-stock
+              mkdir -p clang-stock
+              tar -xzf /tmp/clang.tar.gz -C clang-stock
+              ok=1
+              break
+            fi
+          done
+          test "${ok}" = "1"
+          test -x clang-stock/bin/clang
+
+      - name: Verify clang
+        run: |
+          set -euxo pipefail
+          clang-stock/bin/clang --version | head -n 2
+          clang-stock/bin/clang --version | grep -q 'r596125'
+
+      - name: Checkout kernel, modules and devicetrees at manifest revisions
+        run: |
+          set -euxo pipefail
+          mkdir -p ws
+
+          git init -q ws/common
+          git -C ws/common remote add origin "https://github.com/${KERNEL_REPO}.git"
+          if ! git -C ws/common fetch -q --depth 1 --no-tags origin "${KERNEL_SHA}"; then
+            echo "==> direct SHA fetch failed, fetching branch history"
+            git -C ws/common fetch -q --no-tags --depth 200 origin "${LOS_BRANCH}"
+          fi
+          git -C ws/common checkout -q "${KERNEL_SHA}"
+          test "$(git -C ws/common rev-parse HEAD)" = "${KERNEL_SHA}"
+          # 去掉 .git，避免 dirty 树让 setlocalversion 追加 "+" 导致 vermagic 不匹配
+          rm -rf ws/common/.git
+
+          git init -q ws/sm8750-modules
+          git -C ws/sm8750-modules remote add origin "https://github.com/${MODULES_REPO}.git"
+          if ! git -C ws/sm8750-modules fetch -q --depth 1 --no-tags origin "${MODULES_SHA}"; then
+            git -C ws/sm8750-modules fetch -q --no-tags --depth 200 origin "${LOS_BRANCH}"
+          fi
+          git -C ws/sm8750-modules checkout -q "${MODULES_SHA}"
+          test "$(git -C ws/sm8750-modules rev-parse HEAD)" = "${MODULES_SHA}"
+          rm -rf ws/sm8750-modules/.git
+
+          git init -q ws/sm8750-devicetrees
+          git -C ws/sm8750-devicetrees remote add origin "https://github.com/${DEVICETREES_REPO}.git"
+          if ! git -C ws/sm8750-devicetrees fetch -q --depth 1 --no-tags origin "${DEVICETREES_SHA}"; then
+            git -C ws/sm8750-devicetrees fetch -q --no-tags --depth 200 origin "${LOS_BRANCH}"
+          fi
+          git -C ws/sm8750-devicetrees checkout -q "${DEVICETREES_SHA}"
+          test "$(git -C ws/sm8750-devicetrees rev-parse HEAD)" = "${DEVICETREES_SHA}"
+          rm -rf ws/sm8750-devicetrees/.git
+
+          test -L ws/common/drivers/soc/oplus/boot
+          test -L ws/common/drivers/base/kernelFwUpdate
+
+      - name: Integrate FinaSU (built-in)
+        env:
+          FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
+        run: |
+          set -euxo pipefail
+          git clone -q --depth 1 --branch "${FINASU_REF}" \
+            https://github.com/LyraVoid/FinaSU.git FinaSU
+          test -d FinaSU/kernel
+          cd ws/common
+          sh "${GITHUB_WORKSPACE}/FinaSU/kernel/setup.sh" --dir "${GITHUB_WORKSPACE}/FinaSU"
+          test -L drivers/kernelsu
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig
+
+      - name: Apply SUSFS v2.4.0
+        env:
+          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
+        run: |
+          set -euxo pipefail
+          git init -q ws/susfs
+          git -C ws/susfs remote add origin https://gitlab.com/simonpunk/susfs4ksu.git
+          if ! git -C ws/susfs fetch -q --depth 1 --no-tags origin "${SUSFS_COMMIT}"; then
+            git -C ws/susfs fetch -q --no-tags --depth 200 origin gki-android15-6.6
+          fi
+          git -C ws/susfs checkout -q "${SUSFS_COMMIT}"
+          grep -q 'SUSFS_VERSION "v2.4.0"' ws/susfs/kernel_patches/include/linux/susfs.h
+
+          cp ws/susfs/kernel_patches/fs/susfs.c ws/common/fs/
+          cp ws/susfs/kernel_patches/include/linux/susfs.h \
+             ws/susfs/kernel_patches/include/linux/susfs_def.h \
+             ws/common/include/linux/
+
+          cd ws/common
+          # 只打内核侧 50 补丁；KernelSU/10 补丁已由 FinaSU 自身实现，不要再打。
+          patch -p1 --forward < ../susfs/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch
+
+      - name: Download official boot.img
+        run: |
+          set -euxo pipefail
+          mkdir -p bootwork
+          urls=(
+            "${BOOT_URL}"
+            "https://mirrors.ustc.edu.cn/lineageos/full/${DEVICE}/${BUILD_DATE}/boot.img"
+          )
+          ok=0
+          for url in "${urls[@]}"; do
+            echo "==> ${url}"
+            if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 \
+                 -A "Mozilla/5.0" -o bootwork/stock-boot.img "${url}"; then
+              if [ -z "${BOOT_SHA256}" ]; then
+                ok=1
+                break
+              fi
+              if echo "${BOOT_SHA256}  bootwork/stock-boot.img" | sha256sum -c -; then
+                ok=1
+                break
+              fi
+              echo "sha256 mismatch, trying next mirror"
+            fi
+          done
+          test "${ok}" = "1"
+          ls -lh bootwork/stock-boot.img
+
+      - name: Prepare magiskboot
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 --retry-all-errors -o Magisk.apk "${MAGISK_APK_URL}"
+          unzip -o Magisk.apk lib/x86_64/libmagiskboot.so -d magisk
+          install -m 755 magisk/lib/x86_64/libmagiskboot.so bootwork/magiskboot
+
+      - name: Extract official kernel config
+        run: |
+          set -euxo pipefail
+          cd bootwork
+          ./magiskboot unpack stock-boot.img
+          ls -lh kernel
+          if ! sh ../ws/common/scripts/extract-ikconfig kernel > stock.config 2> extract.err \
+             || ! grep -q '^CONFIG_' stock.config; then
+            echo "==> direct extraction failed, trying decompressed kernel"
+            cat extract.err || true
+            rm -f kernel.raw
+            ./magiskboot decompress kernel kernel.raw || cp kernel kernel.raw
+            sh ../ws/common/scripts/extract-ikconfig kernel.raw > stock.config
+          fi
+          test -s stock.config
+          grep -q '^CONFIG_IKCONFIG=y' stock.config
+          grep -q '^CONFIG_DEBUG_INFO_BTF=y' stock.config
+          echo "stock config: $(grep -c '^CONFIG_' stock.config) options"
+
+      - name: Compute kernel release string
+        id: release
+        run: |
+          set -euxo pipefail
+          cd ws/common
+          version=$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} /^SUBLEVEL =/{s=$3} END{print v"."p"."s}' Makefile)
+          short="${KERNEL_SHA:0:12}"
+          base=$(sed -n 's/^CONFIG_LOCALVERSION="\(.*\)"$/\1/p' "${GITHUB_WORKSPACE}/bootwork/stock.config" | head -n 1)
+          # 官方 config 里是 "-4k" + LOCALVERSION_AUTO=y；如果提取到的已经是
+          # "-4k-g<sha>"（从已编好的 Image 提取），先去掉旧 sha，避免重复。
+          base=$(printf '%s' "${base}" | sed -E 's/-g[0-9a-f]{12}$//')
+          test -n "${base}"
+          localversion="${base}-g${short}"
+          release="${version}${localversion}"
+          echo "KERNEL_RELEASE=${release}" >> "${GITHUB_ENV}"
+          echo "release=${release}" >> "${GITHUB_OUTPUT}"
+          echo "localversion=${localversion}" >> "${GITHUB_OUTPUT}"
+          echo "kernelrelease expected: ${release}"
+
+      - name: Prepare kernel config (stock + FinaSU/SUSFS fragment)
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          python3 scripts/prepare_config.py \
+            --stock bootwork/stock.config \
+            --fragment config/hummer_finasu.config \
+            --localversion="${{ steps.release.outputs.localversion }}" \
+            --out ws/common/.config
+          cd ws/common
+          make ARCH=arm64 LLVM=1 olddefconfig
+
+      - name: Verify config and release string
+        env:
+          LOCALVERSION_VALUE: ${{ steps.release.outputs.localversion }}
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/common
+          for opt in \
+            CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_KSU_HOOK_SUSFS_INLINE \
+            CONFIG_DEBUG_INFO_BTF CONFIG_DEBUG_INFO_BTF_MODULES \
+            CONFIG_HEADERS_INSTALL CONFIG_KPROBES CONFIG_KALLSYMS_ALL \
+            CONFIG_EXT4_FS CONFIG_THREAD_INFO_IN_TASK; do
+            grep -q "^${opt}=y" .config || {
+              echo "::error::missing ${opt} in .config"
+              grep -n "${opt}" .config || true
+              exit 1
+            }
+          done
+          grep -q '^# CONFIG_KSU_HOOK_TRACEPOINT is not set' .config
+          grep -q "^CONFIG_LOCALVERSION=\"${LOCALVERSION_VALUE}\"$" .config
+          test "$(make -s ARCH=arm64 LLVM=1 KERNELRELEASE="${KERNEL_RELEASE}" kernelrelease)" = "${KERNEL_RELEASE}"
+          echo "kernelrelease OK: ${KERNEL_RELEASE}"
+
+      - name: Install UAPI headers for FinaSU preinit
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/common
+          if [ ! -d usr/include ]; then
+            make ARCH=arm64 LLVM=1 headers_install
+          fi
+          test -d usr/include
+          echo "usr/include ready"
+
+      - name: Build kernel Image
+        env:
+          MANAGER_SIZE: ${{ inputs.manager_size || '0x2cc' }}
+          MANAGER_HASH: ${{ inputs.manager_hash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/common
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" Image \
+            KERNELRELEASE="${KERNEL_RELEASE}" \
+            KSU_REQUIRE_PREINIT=1 \
+            KSU_EXPECTED_SIZE="${MANAGER_SIZE}" \
+            KSU_EXPECTED_HASH="${MANAGER_HASH}" \
+            KBUILD_BUILD_USER=nobody \
+            KBUILD_BUILD_HOST=android-build
+          ls -lh arch/arm64/boot/Image
+          strings arch/arm64/boot/Image | grep -m1 "Linux version"
+          strings arch/arm64/boot/Image | grep -q "Linux version ${KERNEL_RELEASE} "
+          strings arch/arm64/boot/Image | grep -im1 "susfs" || true
+
+      - name: Repack boot.img
+        run: |
+          set -euxo pipefail
+          cd bootwork
+          cp ../ws/common/arch/arm64/boot/Image kernel
+          ./magiskboot repack stock-boot.img "../boot-${BUILD_DATE}-finasu.img"
+          ls -lh "../boot-${BUILD_DATE}-finasu.img"
+          strings "../boot-${BUILD_DATE}-finasu.img" | grep -m1 "Linux version"
+
+      - name: Package AnyKernel3
+        run: |
+          set -euxo pipefail
+          git clone -q --depth 1 "${AK3_REPO}" ak3
+          cp ws/common/arch/arm64/boot/Image ak3/Image
+          cd ak3
+          sed -i 's/^device.name1=.*/device.name1=hummer/' anykernel.sh
+          sed -i 's/^device.name2=.*/device.name2=PKR110/' anykernel.sh
+          sed -i 's/^device.name3=.*/device.name3=/' anykernel.sh
+          sed -i 's/^device.name4=.*/device.name4=/' anykernel.sh
+          sed -i 's/^device.name5=.*/device.name5=/' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/by-name/boot;|' anykernel.sh
+          sed -i 's|^IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=1;|' anykernel.sh
+          sed -i 's/^do.modules=.*/do.modules=0;/' anykernel.sh
+          rm -rf .git
+          zip -r9 "../AK3-${KERNEL_RELEASE}-hummer-finasu-${BUILD_DATE}.zip" . >/dev/null
+          cd ..
+          ls -lh AK3-*.zip
+
+      - name: Download FinaSU manager APK
+        env:
+          MANAGER_APK_URL: ${{ inputs.manager_apk_url || 'https://github.com/LyraVoid/FinaSU/releases/download/v1.7.0/FinaSU_v1.7.0_33224-release.apk' }}
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 --retry-all-errors -o "FinaSU-${DEVICE}-manager.apk" "${MANAGER_APK_URL}"
+          ls -lh "FinaSU-${DEVICE}-manager.apk"
+
+      - name: Write build info
+        env:
+          FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
+          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
+          MANAGER_SIZE: ${{ inputs.manager_size || '0x2cc' }}
+          MANAGER_HASH: ${{ inputs.manager_hash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
+        run: |
+          set -euxo pipefail
+          cp ws/common/.config kernel.config
+          {
+            echo "device: ${DEVICE}"
+            echo "lineage_build: ${BUILD_DATE}"
+            echo "manifest: ${MANIFEST_URL}"
+            echo "boot_url: ${BOOT_URL}"
+            echo "boot_sha256: ${BOOT_SHA256:-unknown}"
+            echo "kernel_release: ${KERNEL_RELEASE}"
+            echo "kernel_sha: ${KERNEL_SHA}"
+            echo "modules_sha: ${MODULES_SHA}"
+            echo "devicetrees_sha: ${DEVICETREES_SHA}"
+            echo "finasu_ref: ${FINASU_REF}"
+            echo "susfs_commit: ${SUSFS_COMMIT}"
+            echo "toolchain: ${CLANG_REV}"
+            echo "manager_size: ${MANAGER_SIZE}"
+            echo "manager_hash: ${MANAGER_HASH}"
+          } | tee build-info.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hummer-finasu-${{ needs.resolve.outputs.date }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            AK3-*.zip
+            boot-*.img
+            FinaSU-*.apk
+            build-info.txt
+            kernel.config
+            bootwork/stock.config
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'schedule' || inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FINASU_REF: ${{ inputs.finasu_ref || 'v1.7.0' }}
+          SUSFS_COMMIT: ${{ inputs.susfs_commit || 'f98f08223bbf469cc0a1542166383d253557fc32' }}
+          MANAGER_SIZE: ${{ inputs.manager_size || '0x2cc' }}
+          MANAGER_HASH: ${{ inputs.manager_hash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## LineageOS 24.0 ${BUILD_DATE} · hummer · FinaSU + SUSFS
+
+          - ROM 构建: ${BUILD_DATE}
+          - manifest: ${MANIFEST_URL}
+          - 内核版本: ${KERNEL_RELEASE}
+          - 内核 commit: ${KERNEL_SHA}
+          - modules commit: ${MODULES_SHA}
+          - devicetrees commit: ${DEVICETREES_SHA}
+          - FinaSU: ${FINASU_REF}
+          - SUSFS: v2.4.0 (${SUSFS_COMMIT})
+          - 工具链: ${CLANG_REV}
+          - 管理器证书: ${MANAGER_SIZE} / ${MANAGER_HASH}
+
+          ### 刷入
+
+          - AK3 zip: Kernel Flasher / ReKernelFlasher / 三方 Recovery
+          - boot.img: fastboot flash boot boot-${BUILD_DATE}-finasu.img
+          - 首次刷入如果 AVB 报错，补一次：
+            fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
+
+          ### 注意
+
+          - 仅适用于 LineageOS 24.0 ${BUILD_DATE}（或内核版本与 ${KERNEL_RELEASE} 一致的构建）。
+          - 刷前备份 boot；回滚用官方同版本 boot.img。
+          - 管理器 APK 必须与内核里的证书校验值配套，不要单独升级管理器。
+          EOF
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "release exists, updating assets in place"
+            gh release upload "${TAG}" \
+              AK3-*.zip \
+              boot-*.img \
+              FinaSU-*.apk \
+              build-info.txt \
+              kernel.config \
+              bootwork/stock.config \
+              --clobber
+            gh release edit "${TAG}" \
+              --title "LineageOS 24.0 ${BUILD_DATE} · hummer · FinaSU + SUSFS" \
+              --notes-file release-notes.md
+          else
+            gh release create "${TAG}" \
+              --title "LineageOS 24.0 ${BUILD_DATE} · hummer · FinaSU + SUSFS" \
+              --notes-file release-notes.md \
+              --latest \
+              AK3-*.zip \
+              boot-*.img \
+              FinaSU-*.apk \
+              build-info.txt \
+              kernel.config \
+              bootwork/stock.config
+          fi
