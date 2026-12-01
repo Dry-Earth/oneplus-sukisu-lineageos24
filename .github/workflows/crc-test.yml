@@ -30,9 +30,13 @@ env:
 
 jobs:
   crc:
-    name: Build vmlinux
+    name: CRC (${{ matrix.mode }})
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [stock, droidspaces, droidspaces-cgroup]
     steps:
       - name: Free disk space
         run: |
@@ -108,6 +112,7 @@ jobs:
           rm -rf ws/sm8750-devicetrees/.git
 
       - name: Apply Droidspaces SYSVIPC kABI patch
+        if: matrix.mode != 'stock'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DROIDSPACES_COMMIT: 77e63323c937ae69e260aa8432d6f664997312c1
@@ -146,21 +151,38 @@ jobs:
           grep -q '^CONFIG_DEBUG_INFO_BTF=y' stock.config
           echo "stock config: $(grep -c '^CONFIG_' stock.config) options"
 
-      - name: Prepare config with cgroup limits
+      - name: Prepare config (${{ matrix.mode }})
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
-          python3 scripts/prepare_config.py \
-            --stock bootwork/stock.config \
-            --fragment config/hummer_droidspaces.config \
-            --fragment config/hummer_cgroup_test.config \
-            --localversion=-4k-g01ee97578159 \
-            --out ws/common/.config
+          args=(--stock bootwork/stock.config --localversion=-4k-g01ee97578159 --out ws/common/.config)
+          case "${MODE}" in
+            stock)
+              args+=(--fragment config/hummer_empty.config)
+              ;;
+            droidspaces)
+              args+=(--fragment config/hummer_droidspaces.config)
+              ;;
+            droidspaces-cgroup)
+              args+=(--fragment config/hummer_droidspaces.config
+                     --fragment config/hummer_cgroup_test.config)
+              ;;
+            *)
+              echo "unknown mode: ${MODE}"
+              exit 1
+              ;;
+          esac
+          python3 scripts/prepare_config.py "${args[@]}"
           cd ws/common
           make ARCH=arm64 LLVM=1 olddefconfig
-          grep -q '^CONFIG_CFS_BANDWIDTH=y' .config
-          grep -q '^CONFIG_CGROUP_PIDS=y' .config
-          echo "cgroup limits enabled in .config"
+          if [ "${MODE}" = "droidspaces-cgroup" ]; then
+            grep -q '^CONFIG_CFS_BANDWIDTH=y' .config
+            grep -q '^CONFIG_CGROUP_PIDS=y' .config
+            echo "cgroup limits enabled"
+          fi
+          grep -q '^CONFIG_SYSVIPC=y' .config || echo "SYSVIPC not set (stock mode)"
 
       - name: Build vmlinux
         run: |
@@ -184,9 +206,10 @@ jobs:
       - name: Upload CRC data
         uses: actions/upload-artifact@v7
         with:
-          name: crc-test-20261127
+          name: crc-${{ matrix.mode }}
           if-no-files-found: error
           retention-days: 14
+          include-hidden-files: true
           path: |
             vmlinux-crc.txt
             ws/common/System.map
