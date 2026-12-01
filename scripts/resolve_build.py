@@ -191,6 +191,7 @@ def main() -> int:
 
     manifest = fetch_manifest(manifest_url)
     kernel_sha, modules_sha, devicetrees_sha = parse_manifest(manifest)
+    manifest_text = manifest.decode("utf-8", "replace") if isinstance(manifest, bytes) else manifest
 
     # Follow the toolchain pinned by the official ROM manifest.  The clang
     # archive version itself is resolved later from the official boot.img
@@ -198,7 +199,7 @@ def main() -> int:
     clang_sha = os.environ.get("CLANG_SHA", "")
     clang_match = re.search(
         r'<project\s+name="platform/prebuilts/clang/host/linux-x86"[^>]*revision="([0-9a-f]{40})"',
-        manifest,
+        manifest_text,
     )
     if clang_match:
         clang_sha = clang_match.group(1)
