@@ -558,12 +558,15 @@ Droidspaces 官方文档明确说，GKI 上开启 `CONFIG_CFS_BANDWIDTH`（`--cp
 | stock + 容器 + CFS_BANDWIDTH + CGROUP_PIDS | **524 / 593** | 7045 |
 | stock + 容器 + 两个限制 + kABI 补丁 | **0 / 593** | **0** |
 | stock + 容器 + NTsync | **0 / 593** | 0 |
+| stock + 容器 + NTsync + 扩展（TTL / NTFS3 / USB 串口） | **0 / 593** | 0 |
 
 不加补丁时受影响的关键模块：`msm_drm`（显示）、`msm_kgsl`（GPU）、`qca_cld3_*`（Wi-Fi）、`camera`、`ufs_qcom`（存储）、`cfg80211` / `mac80211` / `bluetooth` / `oplus_chg_v2` 等。
 
 在 vmlinux 层面看得更清楚：只开两个选项会让 **5976 个导出符号**的 CRC 变化；加上 kABI 补丁后，这 5976 个全部回到 stock 的值（**0 差异**），只新增 45 个符号（SYSVIPC / namespace / pids 相关）。
 
 NTsync 则是完全增量：与 stock 相比 **0 个已有符号的 CRC 变化**，只多出 droidspaces 配置带来的 42 个导出符号（`ip_set_*`、`macvlan_*`、`*kuid` 等）；`ntsync.c` 本身没有 `EXPORT_SYMBOL`。
+
+扩展（TTL target / NTFS3 / USB 串口）同样完全增量：**0 个已有符号 CRC 变化**，只新增 64 个导出符号（含 droidspaces 的 42 个）。作为对照，nftables 会让 2658 个符号 CRC 变化、431 个模块失配，所以没有启用（见「为什么没有 nftables」）。
 
 **补丁做了什么**：
 
