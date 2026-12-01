@@ -88,7 +88,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: hummer-sukisu-${{ github.ref }}
+  group: hummer-sukisu-${{ github.ref }}-${{ inputs.tag_suffix || github.event.schedule || 'default' }}
   cancel-in-progress: false
 
 env:
@@ -305,8 +305,8 @@ jobs:
       - name: Install build dependencies
         run: |
           set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
             bc bison flex libssl-dev libelf-dev dwarves zip unzip \
             lz4 bzip2 xz-utils zstd build-essential python3 cpio rsync
           pahole --version
