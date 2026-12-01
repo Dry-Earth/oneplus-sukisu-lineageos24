@@ -76,6 +76,8 @@
 | `enable_droidspaces` | `true` | 是否集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置） |
 | `enable_cgroup_limits` | `false` | 实验：启用 `CFS_BANDWIDTH` / `CGROUP_PIDS`（`--cpus` / `--pids-limit`），自动应用 cgroup-limits kABI 补丁。**必须配合 `tag_suffix`**，否则拒绝运行 |
 | `enable_ntsync` | `true` | 集成 NTsync（`/dev/ntsync`，Wine / Proton / Winlator） |
+| `enable_extras` | `true` | 扩展：nftables / TTL target / NTFS3 |
+| `enable_usb_serial` | `false` | 额外 USB 串口驱动（CH341 / CP210x / PL2303）；开启时自动用 `-usb` tag |
 | `tag_suffix` | 空 | Release tag 后缀。`-cgroup` = cgroup 正式变体（不占 Latest）；`*-test` = prerelease；其他值原样用于验证构建 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
@@ -96,6 +98,7 @@ build 任务（约 13–20 分钟）
  ├─ [SUSFS] 拉 susfs4ksu 补丁 → 打 50 补丁 → 应用两处修复（见下文）
  ├─ [容器] SYSVIPC kABI 补丁；[cgroup 限制] 追加 cgroup-limits kABI 补丁
  ├─ [NTsync] 应用 ntsync 驱动补丁（drivers/misc/ntsync.c + UAPI）
+ ├─ [扩展] 合并 nftables / TTL / NTFS3；[USB 串口] CH341 / CP210x / PL2303
  ├─ 校验 CVE-2026-43499 修复仍在（6.6.144 上游已包含）
  ├─ 下载官方 boot.img（带 sha256 校验）
  ├─ 用 magiskboot 解包 + extract-ikconfig 提取真实 .config（含 BTF）
@@ -124,14 +127,18 @@ build 任务（约 13–20 分钟）
 
 变体有两种：`sukisu-susfs`（默认）和 `sukisu`（关 SUSFS）。两者 tag 不同，互不覆盖。
 
-在默认变体基础上还可以发一个**可选的 cgroup 变体**：
+在默认变体基础上还可以发几个**可选变体**：
 
 | 版本 | tag | Latest | 说明 |
 |---|---|---|---|
-| 默认（推荐） | `lineage-24.0-<日期>-hummer-sukisu-susfs` | ✅ | SUSFS + Droidspaces + NTsync |
+| 默认（推荐） | `lineage-24.0-<日期>-hummer-sukisu-susfs` | ✅ | SUSFS + Droidspaces + NTsync + 扩展 |
 | 可选 cgroup 变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup` | ❌ | 同上 + `--cpus` / `--pids-limit` |
+| 可选 USB 串口变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-usb` | ❌ | 默认 + CH341 / CP210x / PL2303 |
+| cgroup + USB | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup-usb` | ❌ | 两者都带 |
 
-cgroup 变体用 `tag_suffix=-cgroup` 构建，是正式 Release（非 prerelease），但**不占用 Latest 标记**，避免用户拿错。
+带 `tag_suffix` 的版本都是正式 Release（不是 prerelease），但**不占用 Latest 标记**；只有 `*-test` 后缀才是 prerelease。默认版用空 suffix 构建，占 Latest。
+
+cgroup / USB 变体用 `tag_suffix=-cgroup` / `-usb` 构建；USB 串口如果手动开启而没填 suffix，会**自动加 `-usb`**，不会覆盖默认版。
 
 定时任务每天跑两次：
 
@@ -333,6 +340,42 @@ adb shell dmesg | grep -i ntsync
 在容器里用 Wine/Proton 时设置 `WINENTSYNC=1`。如果普通 app 访问被 SELinux 拦截，需要在容器内以 root 运行，或补 sepolicy。
 
 **CRC 验证（2026-12-01）**：`droidspaces-ntsync` 模式构建的 `vmlinux` 与 593 个原厂模块比对 **0 失配**；与 stock 相比 0 个已有符号 CRC 变化，只新增 42 个 droidspaces 相关导出符号。
+
+---
+
+## 🧰 扩展功能（默认开启）
+
+`enable_extras=true` 时合入 `config/hummer_extras.config`。三项都是**纯增量**：只新增代码和导出符号，不改结构体 / 枚举 / 函数签名。
+
+| 功能 | 配置符号 | 用途 | 验证 |
+|---|---|---|---|
+| **nftables** | `NF_TABLES` + `NFT_*` | Kali/Debian 新版 `iptables` 已是 nft 后端，`nft`、新版 `ufw` 依赖它 | `nft list ruleset` |
+| **TTL target** | `NETFILTER_XT_TARGET_HL` | 热点共享：`iptables -t mangle -A POSTROUTING -j TTL --ttl-set 64` | 同上 |
+| **NTFS3** | `NTFS3_FS` | 外接 NTFS 移动硬盘读写 | `mount -t ntfs3 /dev/block/sda1 /mnt` |
+
+> TTL 的真实符号是 `NETFILTER_XT_TARGET_HL`；`IP_NF_TARGET_TTL` 只是兼容 selector，不要写错。
+
+### USB 串口（可选，默认关闭）
+
+`enable_usb_serial=true` 时额外合入 `config/hummer_usbserial.config`：
+
+```ini
+CONFIG_USB_SERIAL=y
+CONFIG_USB_SERIAL_CH341=y
+CONFIG_USB_SERIAL_CP210X=y
+CONFIG_USB_SERIAL_PL2303=y
+```
+
+- 只影响 CH340/CH341、CP210x、PL2303 三种芯片
+- **FTDI 和 CDC-ACM（Arduino / ESP32）不需要这个开关**：厂商 `vendor_dlkm` 自带 `ftdi_sio.ko`，内核自带 `cdc_acm`
+- 开启后 tag 自动加 `-usb`（或 `-cgroup-usb`），不会覆盖默认稳定版
+
+验证：
+
+```bash
+ls -l /dev/ttyUSB* /dev/ttyACM*
+dmesg | grep -iE 'ch341|cp210|pl2303|ftdi'
+```
 
 ---
 
@@ -702,6 +745,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-01（扩展功能）**：新增 `enable_extras`（默认开：nftables / TTL target / NTFS3）和 `enable_usb_serial`（可选：CH341 / CP210x / PL2303）；USB 版自动使用 `-usb` tag，不占 Latest。
 - **2026-12-01（双定时任务）**：定时任务改为每天两次（北京时间 12:23 默认版 / 13:23 cgroup 变体），用 `github.event.schedule` 区分；没有新 nightly 时两套都按 tag 跳过。cgroup 变体为正式 Release 但不占 Latest。
 - **2026-12-01（文档）**：新增「基带分区备份与应急恢复」指南（`persist` / `modem` / `modemst*` / `fsg` 等），作为引入写保护 LSM 的替代方案；容器章节补充「cgroup 是什么」说明。
 - **2026-12-01（容器支持 / kABI 验证）**：主 workflow 增加 `enable_droidspaces`（默认开启），应用 SYSVIPC kABI 补丁 + 容器配置；新增 `crc-test.yml` 做模块 CRC 对照，实测 `CFS_BANDWIDTH` / `CGROUP_PIDS` 会导致 524/593 个原厂模块 CRC 失配，保持关闭。Droidspaces 容器（Kali、NAT、IPv6、macvlan）已真机验证。

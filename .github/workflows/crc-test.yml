@@ -12,6 +12,7 @@ name: CRC test (cgroup limits kABI)
 #   droidspaces-cgroup       容器 + 两个 cgroup 限制，不做任何修复（预期大量失配）
 #   droidspaces-cgroup-kabi  容器 + 两个 cgroup 限制 + Goldzxcbug 的 kABI 修复补丁
 #   droidspaces-ntsync       容器 + NTsync 驱动（验证新增符号不影响原厂模块 CRC）
+#   droidspaces-extras       容器 + nftables/TTL/NTFS3 + USB 串口（同上）
 
 on:
   workflow_dispatch:
@@ -45,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi, droidspaces-ntsync]
+        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi, droidspaces-ntsync, droidspaces-extras]
     steps:
       - name: Free disk space
         run: |
@@ -220,6 +221,12 @@ jobs:
               args+=(--fragment config/hummer_droidspaces.config
                      --fragment config/hummer_ntsync.config)
               ;;
+            droidspaces-extras)
+              args+=(--fragment config/hummer_droidspaces.config
+                     --fragment config/hummer_ntsync.config
+                     --fragment config/hummer_extras.config
+                     --fragment config/hummer_usbserial.config)
+              ;;
             *)
               echo "unknown mode: ${MODE}"
               exit 1
@@ -237,6 +244,12 @@ jobs:
           if [ "${MODE}" = "droidspaces-ntsync" ]; then
             grep -q '^CONFIG_NTSYNC=y' .config
             echo "ntsync enabled"
+          fi
+          if [ "${MODE}" = "droidspaces-extras" ]; then
+            grep -q '^CONFIG_NF_TABLES=y' .config
+            grep -q '^CONFIG_NTFS3_FS=y' .config
+            grep -q '^CONFIG_USB_SERIAL_CH341=y' .config
+            echo "extras enabled"
           fi
 
       - name: Build vmlinux
