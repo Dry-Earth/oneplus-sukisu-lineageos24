@@ -162,13 +162,23 @@ jobs:
           grep -q '^CONFIG_CGROUP_PIDS=y' .config
           echo "cgroup limits enabled in .config"
 
+      - name: Patch WALT module include path
+        run: |
+          set -euxo pipefail
+          cd ws/common
+          printf '\nccflags-y += -I$(srctree)/kernel/sched/walt\n' >> kernel/sched/walt/Makefile
+          tail -3 kernel/sched/walt/Makefile
+
       - name: Build vmlinux and modules
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
           cd ws/common
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" vmlinux modules \
-            KCFLAGS="-I${PWD}/kernel/sched/walt" \
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" vmlinux \
+            KERNELRELEASE="6.6.144-4k-g01ee97578159" \
+            KBUILD_BUILD_USER=nobody \
+            KBUILD_BUILD_HOST=android-build
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules \
             KERNELRELEASE="6.6.144-4k-g01ee97578159" \
             KBUILD_BUILD_USER=nobody \
             KBUILD_BUILD_HOST=android-build
