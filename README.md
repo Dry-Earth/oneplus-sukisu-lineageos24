@@ -187,6 +187,27 @@ tag_suffix=-full
 - **SUSFS / AnyKernel3 / Magisk**：改对应 commit / sha256。SUSFS 与内核版本强相关，建议先验证再发。
 - 所有第三方源码都钉到 commit，下载的 APK 校验 sha256；`actions/checkout` 不持久化凭据。
 
+#### 人工钉定清单
+
+| 项目 | 位置（`.github/workflows/build.yml`） | 当前值 | 更新方式 | 自动？ |
+|---|---|---|---|---|
+| **SUSFS** | input `susfs_commit` | `b41077f9…` | 改默认值，或触发时填 input | 手动 |
+| **SukiSU 驱动** | input `sukisu_ref` | `latest`（开 SUSFS 时强制 `builtin-new`） | 填 tag / commit 可固定；`latest` 跟随上游 | 半自动 |
+| **SukiSU 管理器 APK** | `resolve` 时从官方 latest release 解析 | 当前 v3.0.0，`1202adb8…` | 不需要手动 | 自动 |
+| **Droidspaces SYSVIPC 补丁** | `DROIDSPACES_COMMIT`（step env） | `77e63323…` | 改 step env | 手动 |
+| **cgroup kABI 补丁** | `CGROUP_KABI_COMMIT`（step env） | `dc0f76be…` | 改 step env | 手动 |
+| **NTsync 补丁** | `NTSYNC_COMMIT`（step env） | `dc0f76be…` | 改 step env | 手动 |
+| **AnyKernel3** | `AK3_REPO` + `AK3_COMMIT` | `osm0sis/AnyKernel3` @ `41f04bdb…` | 改 env | 手动 |
+| **Magisk（仅 magiskboot）** | `MAGISK_APK_URL` + `MAGISK_SHA256` | v31.1 / `89cefac0…` | 同时改 URL 和 SHA | 手动 |
+| **clang** | 自动：manifest clang commit + 官方 boot.img banner；fallback `CLANG_REV` / `CLANG_SHA` | fallback `clang-r596125` / `29182889…` | 一般不用动；改 fallback 才需要编辑 env | 自动（带 fallback） |
+| **内核 / modules / devicetrees** | `resolve_build.py` 解析 manifest | 当前 `01ee9757…` / `95464088…` / `d77b6851…` | 不需要手动 | 自动 |
+
+注意：
+
+- cgroup 和 NTsync 共用 Goldzxcbug 仓库的同一个 commit（`dc0f76be…`），改一个要同步另一个。
+- 改任何 pin 后，建议先跑一次 `CRC test (cgroup limits kABI)` 确认 **0 / 593**，再发正式版。
+- clang 的 manifest commit 和版本目录都自动解析；只有官方内核缺少 banner 时才会用到 fallback。
+
 ---
 
 ## 🛡️ SUSFS 使用指南
