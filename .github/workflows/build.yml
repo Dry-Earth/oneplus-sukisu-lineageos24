@@ -83,6 +83,7 @@ on:
   schedule:
     - cron: "0 10 * * *"   # 默认版（北京时间 18:00）
     - cron: "0 11 * * *"   # cgroup 变体（北京时间 19:00）
+    - cron: "0 12 * * *"   # 全开版（北京时间 20:00）
 
 permissions:
   contents: write
@@ -165,9 +166,14 @@ jobs:
           LOS_VERSION: ${{ env.LOS_VERSION }}
         run: |
           set -euo pipefail
-          # schedule 没有 inputs：04:23 发默认版，05:23 发 cgroup 版（都开 SUSFS / 容器 / NTsync）
+          # schedule 没有 inputs：18:00 默认版，19:00 cgroup 版，20:00 全开版
           if [ -z "${ENABLE_CGROUP_LIMITS}" ]; then
-            if [ "${EVENT_SCHEDULE:-}" = "0 11 * * *" ]; then
+            if [ "${EVENT_SCHEDULE:-}" = "0 12 * * *" ]; then
+              ENABLE_CGROUP_LIMITS=true
+              ENABLE_USB_SERIAL=true
+              ENABLE_BBR_DEFAULT=true
+              if [ -z "${TAG_SUFFIX:-}" ]; then TAG_SUFFIX=-full; fi
+            elif [ "${EVENT_SCHEDULE:-}" = "0 11 * * *" ]; then
               ENABLE_CGROUP_LIMITS=true
               if [ -z "${TAG_SUFFIX:-}" ]; then TAG_SUFFIX=-cgroup; fi
             else
@@ -246,6 +252,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.meta.outputs.tag }}
           FORCE: ${{ inputs.force }}
+          SUKISU_TAG_CURRENT: ${{ steps.sukisu.outputs.tag }}
+          SUKISU_SHA_CURRENT: ${{ steps.sukisu.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
           if [ "${FORCE}" = "true" ]; then
@@ -253,10 +261,30 @@ jobs:
             echo "skip=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists, nothing to do."
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "no existing release for ${TAG}"
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          # 同 tag 的 Release 已存在时，只有管理器版本完全没变才跳过。
+          # 这样 SukiSU Nova 发了新 release（同一天 ROM）也会重新构建。
+          asset_url=$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" \
+            --jq '.assets[] | select(.name=="build-info.txt") | .url' 2>/dev/null || true)
+          old_tag=""
+          old_sha=""
+          if [ -n "${asset_url}" ]; then
+            body=$(gh api "${asset_url}" -H "Accept: application/octet-stream" 2>/dev/null || true)
+            old_tag=$(printf '%s\n' "${body}" | awk -F': ' '/^sukisu_release:/{print $2; exit}')
+            old_sha=$(printf '%s\n' "${body}" | awk -F': ' '/^manager_apk_sha256:/{print $2; exit}')
+          fi
+          echo "existing manager: ${old_tag:-unknown} ${old_sha:-unknown}"
+          echo "current  manager: ${SUKISU_TAG_CURRENT} ${SUKISU_SHA_CURRENT}"
+          if [ "${old_tag}" = "${SUKISU_TAG_CURRENT}" ] && [ "${old_sha}" = "${SUKISU_SHA_CURRENT}" ]; then
+            echo "Release ${TAG} already up to date (manager unchanged)."
             echo "skip=true" >> "${GITHUB_OUTPUT}"
           else
+            echo "manager changed (or no build-info), rebuilding ${TAG}"
             echo "skip=false" >> "${GITHUB_OUTPUT}"
           fi
 

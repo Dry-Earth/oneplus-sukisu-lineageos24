@@ -62,7 +62,7 @@
 
 | 方式 | 说明 |
 | --- | --- |
-| **定时** | 每天 `10:00 UTC`（北京时间 `18:00`）检查最新 24.0 nightly，有新版本就自动编、自动发 Release；`11:00 UTC`（北京时间 `19:00`）再发 cgroup 变体 |
+| **定时** | 每天 `10:00 UTC`（北京 `18:00`）默认版、`11:00 UTC`（`19:00`）cgroup 版、`12:00 UTC`（`20:00`）全开版；ROM 或管理器有更新就自动编、自动发 Release |
 | **手动** | Actions → `Build hummer kernel (LineageOS 24 + SukiSU Nova)` → Run workflow |
 
 ### 手动输入
@@ -141,6 +141,7 @@ build 任务（约 13–20 分钟）
 | 可选 cgroup 变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup` | ❌ | 同上 + `--cpus` / `--pids-limit` |
 | 可选 USB 串口变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-usb` | ❌ | 默认 + CH341 / CP210x / PL2303 |
 | cgroup + USB | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup-usb` | ❌ | 两者都带 |
+| **全开版** | `lineage-24.0-<日期>-hummer-sukisu-susfs-full` | ❌ | 默认 + cgroup + USB 串口 + BBR 默认 |
 
 带 `tag_suffix` 的版本都是正式 Release（不是 prerelease），但**不占用 Latest 标记**；只有 `*-test` 后缀才是 prerelease。默认版用空 suffix 构建，占 Latest。
 
@@ -155,19 +156,26 @@ enable_bbr_default=true
 tag_suffix=-full
 ```
 
-`-full` 是正式 Release，但不占 Latest；定时任务不会自动发这个组合。
+`-full` 是正式 Release，但不占 Latest；现在由定时任务每天 20:00 自动发布（也可以手动触发）。
 
-定时任务每天跑两次：
+定时任务每天跑三次：
 
 - `0 10 * * *`（北京时间 18:00）→ 默认版
 - `0 11 * * *`（北京时间 19:00）→ cgroup 变体
+- `0 12 * * *`（北京时间 20:00）→ 全开版
 
-两次都会先看同 tag 的 Release 是否存在：**LineageOS 没出新 nightly 时两套都会跳过**，所以“有新包才发两套”。手动触发时仍然自己勾选。
+三套都会先看同 tag 的 Release 是否存在，并比较现有 Release 里的管理器版本：
+
+- **LineageOS 没出新 nightly、管理器也没更新** → 跳过
+- **LineageOS 出新 nightly** → tag 日期变化，三套都会重建
+- **管理器（SukiSU Nova）发了新 release** → 即使日期相同，也会重建并覆盖同 tag 的 Release
+
+所以“ROM 或管理器有更新就发新版”。手动触发时仍然自己勾选。
 
 ### 什么时候跳过 / 什么时候发布
 
-- `resolve` 阶段发现同 tag 的 Release 已存在且 `force=false` → **整个构建跳过**，不重复编译。
-- 定时任务：每天两次（默认版 + cgroup 变体），`github.event_name == 'schedule'` → 成功后**一定发布**；没有新 nightly 时两边都跳过。
+- `resolve` 阶段发现同 tag 的 Release 已存在且 `force=false` → 先比较 Release 里的 `build-info.txt`：SukiSU 版本和管理器 APK SHA-256 都没变才跳过；管理器更新会触发重建。
+- 定时任务：每天三次（默认版 / cgroup / 全开版），`github.event_name == 'schedule'` → 成功后**一定发布**。
 - 手动任务：`publish_release=true` 才发布；填 `false` 只上传 artifact，适合验证构建。
 - 编译失败不会产生 Release。
 
@@ -904,6 +912,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（全开版定时 / 管理器更新触发）**：新增北京时间 20:00 的全开版（`-full`）定时任务；`skip` 逻辑改为比较现有 Release 里的管理器版本，SukiSU Nova 发新 release 时也会重建。
 - **2026-12-02（工具链自动跟随）**：clang 版本不再硬编码，改为从官方 manifest 的 `platform/prebuilts/clang/host/linux-x86` commit + 官方 `boot.img` 内核 banner（`based on rXXXXX`）自动解析；镜像/版本变化时无需手动改 pin。
 - **2026-12-02（全功能验证 / CI 稳健性）**：README 增加全功能编译路径与真机验证记录；BBR 默认队列改为 `fq`；CI clang 下载增加 `gzip -t` 校验和整体重试。
 - **2026-12-02（仓库独立 / 定时调整）**：迁移到 `Dry-Earth/oneplus-sukisu-lineageos24`，历史重写为纯 Dry-Earth（无上游提交）；定时改为北京时间 18:00 默认版 / 19:00 cgroup 变体，与旧 fork 错开。
