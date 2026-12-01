@@ -12,7 +12,7 @@ name: CRC test (cgroup limits kABI)
 #   droidspaces-cgroup       容器 + 两个 cgroup 限制，不做任何修复（预期大量失配）
 #   droidspaces-cgroup-kabi  容器 + 两个 cgroup 限制 + Goldzxcbug 的 kABI 修复补丁
 #   droidspaces-ntsync       容器 + NTsync 驱动（验证新增符号不影响原厂模块 CRC）
-#   droidspaces-extras       容器 + nftables/TTL/NTFS3 + USB 串口（同上）
+#   droidspaces-extras       容器 + NTsync + TTL/NTFS3 + USB 串口（同上）
 
 on:
   workflow_dispatch:
@@ -150,7 +150,7 @@ jobs:
           test -z "$(find ws/common -name '*.rej' -print -quit)"
 
       - name: Apply NTsync driver patch
-        if: matrix.mode == 'droidspaces-ntsync'
+        if: matrix.mode == 'droidspaces-ntsync' || matrix.mode == 'droidspaces-extras'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
@@ -246,7 +246,8 @@ jobs:
             echo "ntsync enabled"
           fi
           if [ "${MODE}" = "droidspaces-extras" ]; then
-            grep -q '^CONFIG_NF_TABLES=y' .config
+            grep -q '^CONFIG_NTSYNC=y' .config
+            grep -q '^CONFIG_NETFILTER_XT_TARGET_HL=y' .config
             grep -q '^CONFIG_NTFS3_FS=y' .config
             grep -q '^CONFIG_USB_SERIAL_CH341=y' .config
             echo "extras enabled"

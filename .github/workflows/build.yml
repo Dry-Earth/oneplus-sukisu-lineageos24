@@ -713,8 +713,7 @@ jobs:
             opts="${opts} CONFIG_NTSYNC"
           fi
           if [ "${ENABLE_EXTRAS}" = "true" ]; then
-            opts="${opts} CONFIG_NF_TABLES CONFIG_NF_TABLES_INET CONFIG_NFT_NAT \
-              CONFIG_NFT_MASQ CONFIG_NFT_CT CONFIG_NETFILTER_XT_TARGET_HL CONFIG_NTFS3_FS"
+            opts="${opts} CONFIG_NETFILTER_XT_TARGET_HL CONFIG_NTFS3_FS"
           fi
           if [ "${ENABLE_USB_SERIAL}" = "true" ]; then
             opts="${opts} CONFIG_USB_SERIAL CONFIG_USB_SERIAL_CH341 \
@@ -808,18 +807,6 @@ jobs:
               })
           if os.environ.get("ENABLE_EXTRAS") == "true":
               expected_value.update({
-                  "CONFIG_NF_TABLES": "y",
-                  "CONFIG_NF_TABLES_INET": "y",
-                  "CONFIG_NF_TABLES_IPV4": "y",
-                  "CONFIG_NF_TABLES_IPV6": "y",
-                  "CONFIG_NFT_CT": "y",
-                  "CONFIG_NFT_NAT": "y",
-                  "CONFIG_NFT_MASQ": "y",
-                  "CONFIG_NFT_LOG": "y",
-                  "CONFIG_NFT_LIMIT": "y",
-                  "CONFIG_NFT_COUNTER": "y",
-                  "CONFIG_NFT_REJECT": "y",
-                  "CONFIG_NFT_COMPAT": "y",
                   "CONFIG_NETFILTER_XT_TARGET_HL": "y",
                   "CONFIG_NTFS3_FS": "y",
                   "CONFIG_NTFS3_LZX_XPRESS": "y",
