@@ -74,6 +74,7 @@
 | `susfs_commit` | `b41077f9...` | SUSFS 补丁 commit（`gki-android15-6.6`） |
 | `enable_droidspaces` | `true` | 是否集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置） |
 | `enable_cgroup_limits` | `false` | 实验：启用 `CFS_BANDWIDTH` / `CGROUP_PIDS`（`--cpus` / `--pids-limit`），自动应用 cgroup-limits kABI 补丁。**必须配合 `tag_suffix`**，否则拒绝运行 |
+| `enable_ntsync` | `true` | 集成 NTsync（`/dev/ntsync`，Wine / Proton / Winlator） |
 | `tag_suffix` | 空 | Release tag 后缀，例如 `-droidspaces-test`；用于验证构建，不影响稳定版资产 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
@@ -93,6 +94,8 @@ build 任务（约 13–20 分钟）
  ├─ 克隆 SukiSU Nova 驱动并软链到 drivers/kernelsu
  ├─ [SUSFS] 拉 susfs4ksu 补丁 → 打 50 补丁 → 应用两处修复（见下文）
  ├─ [容器] SYSVIPC kABI 补丁；[cgroup 限制] 追加 cgroup-limits kABI 补丁
+ ├─ [NTsync] 应用 ntsync 驱动补丁（drivers/misc/ntsync.c + UAPI）
+ ├─ 校验 CVE-2026-43499 修复仍在（6.6.144 上游已包含）
  ├─ 下载官方 boot.img（带 sha256 校验）
  ├─ 用 magiskboot 解包 + extract-ikconfig 提取真实 .config（含 BTF）
  ├─ 合并 config/hummer_sukisu[_susfs].config → olddefconfig
@@ -247,7 +250,8 @@ adb logcat -b kernel -d | grep -i susfs
 
 关于限制（官方 GKI 路线的取舍）：
 
-- `--cpus`（CFS_BANDWIDTH）和 `--pids-limit`（CGROUP_PIDS）**不可用**，在 App 里会置灰；
+- `--cpus`（CFS_BANDWIDTH）和 `--pids-limit`（CGROUP_PIDS）默认**不可用**，在 App 里会置灰；
+- 需要时用 `enable_cgroup_limits=true` 构建：会自动应用 cgroup-limits kABI 补丁，593 个原厂模块 0 失配，真机已验证两项限制生效（详见「kABI / 模块 CRC 验证」）；
 - 内存限制可用（`CONFIG_MEMCG` 本来就开着）；
 - 其余 namespace、NAT、macvlan、overlay、FUSE/TUN、UFW/Fail2ban 都支持。
 
@@ -256,6 +260,37 @@ adb logcat -b kernel -d | grep -i susfs
 - Droidspaces → **Settings → Requirements → Check**，或运行 `droidspaces check`；
 - 建议先移除 `droidspaces_lkm` 模块（它是 LKM 模拟方案，与原生 namespace 支持重复）；
 - 验证构建可以用 `tag_suffix`（例如 `-droidspaces-test`）发成 prerelease，不影响稳定版。
+
+---
+
+## 🎮 NTsync（默认开启）
+
+NTsync 是内核里的 Windows NT 同步原语模拟（`/dev/ntsync`），Wine / Proton / Winlator 用它替代用户态 futex 轮询，降低游戏和 Windows 程序的 CPU 开销。
+
+- 来源：`Goldzxcbug/Droidspaces_Kernel_patch` 的 `NTsync/ntsync_base.patch` + `NTsync/ntsync_compat_android15-6.6.patch`（pin 到 `dc0f76be...`）
+- 应用后新增 `drivers/misc/ntsync.c`、`include/uapi/linux/ntsync.h`，并启用 `CONFIG_NTSYNC=y`（本流水线只编译 `Image`，所以用 `=y` 而不是 `=m`）
+- 驱动里没有任何 `EXPORT_SYMBOL`，不改变现有导出符号，对模块 CRC 无影响
+- 关闭：`enable_ntsync=false`
+
+刷入后验证：
+
+```bash
+adb shell ls -l /dev/ntsync        # 应存在（crw-rw-rw-）
+adb shell dmesg | grep -i ntsync
+```
+
+在容器里用 Wine/Proton 时设置 `WINENTSYNC=1`。如果普通 app 访问被 SELinux 拦截，需要在容器内以 root 运行，或补 sepolicy。
+
+---
+
+## 🔒 CVE-2026-43499（用户命名空间）
+
+该 CVE 位于 `rtmutex` 的 proxy-lock 路径，影响启用 user namespace 的内核。我们的 `6.6.144` **已经包含上游 stable 回合的修复**：
+
+- `kernel/locking/rtmutex.c`：`remove_waiter()` 使用 `waiter_task` + `scoped_guard(raw_spinlock, &waiter_task->pi_lock)`，并处理 `!waiter_task`
+- `kernel/locking/rtmutex_api.c`：`if (unlikely(ret < 0)) remove_waiter(...)`
+
+构建流程里加了硬校验：上面两处特征不存在时直接失败，防止将来内核来源变化后悄悄丢掉修复。不需要额外打补丁。
 
 ---
 

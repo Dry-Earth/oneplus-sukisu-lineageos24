@@ -11,6 +11,7 @@ name: CRC test (cgroup limits kABI)
 #   droidspaces              容器支持（当前正式版配置）
 #   droidspaces-cgroup       容器 + 两个 cgroup 限制，不做任何修复（预期大量失配）
 #   droidspaces-cgroup-kabi  容器 + 两个 cgroup 限制 + Goldzxcbug 的 kABI 修复补丁
+#   droidspaces-ntsync       容器 + NTsync 驱动（验证新增符号不影响原厂模块 CRC）
 
 on:
   workflow_dispatch:
@@ -44,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi]
+        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi, droidspaces-ntsync]
     steps:
       - name: Free disk space
         run: |
@@ -147,6 +148,26 @@ jobs:
           grep -q 'cfs_rq_bandwidth' ws/common/kernel/sched/sched.h
           test -z "$(find ws/common -name '*.rej' -print -quit)"
 
+      - name: Apply NTsync driver patch
+        if: matrix.mode == 'droidspaces-ntsync'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
+        run: |
+          set -euxo pipefail
+          base="repos/Goldzxcbug/Droidspaces_Kernel_patch/contents/NTsync"
+          gh api "${base}/ntsync_base.patch?ref=${NTSYNC_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/ntsync-base.patch
+          gh api "${base}/ntsync_compat_android15-6.6.patch?ref=${NTSYNC_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/ntsync-compat.patch
+          printf '\n' >> /tmp/ntsync-base.patch
+          printf '\n' >> /tmp/ntsync-compat.patch
+          cd ws/common
+          patch -p1 --forward < /tmp/ntsync-base.patch
+          patch -p1 --forward < /tmp/ntsync-compat.patch
+          test -e drivers/misc/ntsync.c
+          grep -q 'obj-$(CONFIG_NTSYNC)' drivers/misc/Makefile
+
       - name: Download official boot.img and magiskboot
         run: |
           set -euxo pipefail
@@ -195,6 +216,10 @@ jobs:
               args+=(--fragment config/hummer_droidspaces.config
                      --fragment config/hummer_cgroup_test.config)
               ;;
+            droidspaces-ntsync)
+              args+=(--fragment config/hummer_droidspaces.config
+                     --fragment config/hummer_ntsync.config)
+              ;;
             *)
               echo "unknown mode: ${MODE}"
               exit 1
@@ -209,6 +234,10 @@ jobs:
             echo "cgroup limits enabled"
           fi
           grep -q '^CONFIG_SYSVIPC=y' .config || echo "SYSVIPC not set (stock mode)"
+          if [ "${MODE}" = "droidspaces-ntsync" ]; then
+            grep -q '^CONFIG_NTSYNC=y' .config
+            echo "ntsync enabled"
+          fi
 
       - name: Build vmlinux
         run: |

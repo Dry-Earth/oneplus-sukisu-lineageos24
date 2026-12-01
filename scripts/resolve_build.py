@@ -117,6 +117,7 @@ def main() -> int:
     parser.add_argument("--susfs", default=os.environ.get("ENABLE_SUSFS", "true"))
     parser.add_argument("--droidspaces", default=os.environ.get("ENABLE_DROIDSPACES", "false"))
     parser.add_argument("--cgroup-limits", default=os.environ.get("ENABLE_CGROUP_LIMITS", "false"))
+    parser.add_argument("--ntsync", default=os.environ.get("ENABLE_NTSYNC", "true"))
     parser.add_argument("--tag-suffix", default=os.environ.get("TAG_SUFFIX", ""))
     parser.add_argument("--out", default=os.environ.get("GITHUB_OUTPUT", ""))
     args = parser.parse_args()
@@ -127,6 +128,7 @@ def main() -> int:
     susfs = str(args.susfs).strip().lower() in ("1", "true", "yes", "on")
     droidspaces = str(args.droidspaces).strip().lower() in ("1", "true", "yes", "on")
     cgroup_limits = str(args.cgroup_limits).strip().lower() in ("1", "true", "yes", "on")
+    ntsync = str(args.ntsync).strip().lower() in ("1", "true", "yes", "on")
     variant = "sukisu-susfs" if susfs else "sukisu"
 
     if args.boot_img_url:
@@ -196,6 +198,7 @@ def main() -> int:
         "susfs": "true" if susfs else "false",
         "droidspaces": "true" if droidspaces else "false",
         "cgroup_limits": "true" if cgroup_limits else "false",
+        "ntsync": "true" if ntsync else "false",
         "manifest_url": manifest_url,
         "boot_url": boot_url,
         "boot_sha256": boot_sha,

@@ -52,6 +52,10 @@ on:
         description: "实验：启用 CFS_BANDWIDTH / CGROUP_PIDS（--cpus / --pids-limit，需真机验证）"
         type: boolean
         default: false
+      enable_ntsync:
+        description: "集成 NTsync（Windows NT 同步原语，Wine / Proton / Winlator 用）"
+        type: boolean
+        default: true
       tag_suffix:
         description: "可选：Release tag 后缀（例如 -droidspaces-test，用于验证构建，不影响稳定版资产）"
         required: false
@@ -113,6 +117,7 @@ jobs:
       susfs: ${{ steps.meta.outputs.susfs }}
       droidspaces: ${{ steps.meta.outputs.droidspaces }}
       cgroup_limits: ${{ steps.meta.outputs.cgroup_limits }}
+      ntsync: ${{ steps.meta.outputs.ntsync }}
       sukisu_ref: ${{ steps.sukisu.outputs.driver_ref }}
       sukisu_tag: ${{ steps.sukisu.outputs.tag }}
       sukisu_apk_url: ${{ steps.sukisu.outputs.apk_url }}
@@ -132,6 +137,7 @@ jobs:
           ENABLE_SUSFS: ${{ inputs.enable_susfs }}
           ENABLE_DROIDSPACES: ${{ inputs.enable_droidspaces }}
           ENABLE_CGROUP_LIMITS: ${{ inputs.enable_cgroup_limits }}
+          ENABLE_NTSYNC: ${{ inputs.enable_ntsync }}
           TAG_SUFFIX: ${{ inputs.tag_suffix }}
           DEVICE: ${{ env.DEVICE }}
           LOS_VERSION: ${{ env.LOS_VERSION }}
@@ -141,6 +147,7 @@ jobs:
           if [ -z "${ENABLE_SUSFS}" ]; then ENABLE_SUSFS=true; fi
           if [ -z "${ENABLE_DROIDSPACES}" ]; then ENABLE_DROIDSPACES=true; fi
           if [ -z "${ENABLE_CGROUP_LIMITS}" ]; then ENABLE_CGROUP_LIMITS=false; fi
+          if [ -z "${ENABLE_NTSYNC}" ]; then ENABLE_NTSYNC=true; fi
           if [ "${ENABLE_CGROUP_LIMITS}" = "true" ] && [ "${ENABLE_DROIDSPACES}" != "true" ]; then
             echo "::error::enable_cgroup_limits requires enable_droidspaces"
             exit 1
@@ -149,7 +156,7 @@ jobs:
             echo "::error::enable_cgroup_limits is experimental; set tag_suffix (e.g. -cgroup-kabi-test)"
             exit 1
           fi
-          export ENABLE_SUSFS ENABLE_DROIDSPACES ENABLE_CGROUP_LIMITS TAG_SUFFIX
+          export ENABLE_SUSFS ENABLE_DROIDSPACES ENABLE_CGROUP_LIMITS ENABLE_NTSYNC TAG_SUFFIX
           python3 scripts/resolve_build.py
 
       - name: Resolve latest official SukiSU Nova release
@@ -233,6 +240,7 @@ jobs:
       ENABLE_SUSFS: ${{ needs.resolve.outputs.susfs }}
       ENABLE_DROIDSPACES: ${{ needs.resolve.outputs.droidspaces }}
       ENABLE_CGROUP_LIMITS: ${{ needs.resolve.outputs.cgroup_limits }}
+      ENABLE_NTSYNC: ${{ needs.resolve.outputs.ntsync }}
       TAG_SUFFIX: ${{ inputs.tag_suffix }}
       SUKISU_REF: ${{ needs.resolve.outputs.sukisu_ref }}
       SUKISU_TAG: ${{ needs.resolve.outputs.sukisu_tag }}
@@ -400,6 +408,44 @@ jobs:
           test -z "$(find ws/common -name '*.rej' -print -quit)"
           echo "cgroup limits kABI patch applied"
 
+      - name: Apply NTsync driver patch
+        if: ${{ needs.resolve.outputs.ntsync == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NTSYNC_REPO: Goldzxcbug/Droidspaces_Kernel_patch
+          NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
+        run: |
+          set -euxo pipefail
+          base="repos/${NTSYNC_REPO}/contents/NTsync"
+          gh api "${base}/ntsync_base.patch?ref=${NTSYNC_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/ntsync-base.patch
+          gh api "${base}/ntsync_compat_android15-6.6.patch?ref=${NTSYNC_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/ntsync-compat.patch
+          grep -q 'config NTSYNC' /tmp/ntsync-compat.patch
+          grep -q 'NTSYNC_TYPE_SEM' /tmp/ntsync-base.patch
+          printf '\n' >> /tmp/ntsync-base.patch
+          printf '\n' >> /tmp/ntsync-compat.patch
+          cd ws/common
+          if [ ! -e drivers/misc/ntsync.c ]; then
+            patch -p1 --forward < /tmp/ntsync-base.patch
+            patch -p1 --forward < /tmp/ntsync-compat.patch
+          fi
+          test -e drivers/misc/ntsync.c
+          test -e include/uapi/linux/ntsync.h
+          grep -q 'obj-$(CONFIG_NTSYNC)' drivers/misc/Makefile
+          grep -q 'config NTSYNC' drivers/misc/Kconfig
+          echo "NTsync driver applied"
+
+      - name: Verify CVE-2026-43499 user-ns fix is present
+        # 6.6.144 已从上游 stable 回合该修复；这里做成硬校验，
+        # 防止将来内核来源变化后悄悄丢掉。
+        run: |
+          set -euxo pipefail
+          cd ws/common
+          grep -q 'waiter_task' kernel/locking/rtmutex.c
+          grep -q 'unlikely(ret < 0)' kernel/locking/rtmutex_api.c
+          echo "CVE-2026-43499 fix present in kernel ${KERNEL_SHA}"
+
       - name: Fix SUSFS setprocattr so app and WebView setcon keep working
         if: ${{ needs.resolve.outputs.susfs == 'true' }}
         # SUSFS replaces selinux_setprocattr() with its own copy for every
@@ -563,6 +609,7 @@ jobs:
           FRAGMENT: ${{ needs.resolve.outputs.susfs == 'true' && 'config/hummer_sukisu_susfs.config' || 'config/hummer_sukisu.config' }}
           ENABLE_DROIDSPACES: ${{ needs.resolve.outputs.droidspaces }}
           ENABLE_CGROUP_LIMITS: ${{ needs.resolve.outputs.cgroup_limits }}
+          ENABLE_NTSYNC: ${{ needs.resolve.outputs.ntsync }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -578,6 +625,9 @@ jobs:
           if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
             args+=(--fragment config/hummer_cgroup_test.config)
           fi
+          if [ "${ENABLE_NTSYNC}" = "true" ]; then
+            args+=(--fragment config/hummer_ntsync.config)
+          fi
           python3 scripts/prepare_config.py "${args[@]}"
           cd ws/common
           make ARCH=arm64 LLVM=1 olddefconfig
@@ -587,6 +637,7 @@ jobs:
           LOCALVERSION_VALUE: ${{ steps.release.outputs.localversion }}
           ENABLE_DROIDSPACES: ${{ needs.resolve.outputs.droidspaces }}
           ENABLE_CGROUP_LIMITS: ${{ needs.resolve.outputs.cgroup_limits }}
+          ENABLE_NTSYNC: ${{ needs.resolve.outputs.ntsync }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -614,6 +665,9 @@ jobs:
           if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
             opts="${opts} CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS"
           fi
+          if [ "${ENABLE_NTSYNC}" = "true" ]; then
+            opts="${opts} CONFIG_NTSYNC"
+          fi
           for opt in ${opts}; do
             grep -q "^${opt}=y" .config || {
               echo "::error::missing ${opt} in .config"
@@ -633,6 +687,11 @@ jobs:
               echo "::error::CONFIG_CFS_BANDWIDTH / CONFIG_CGROUP_PIDS must stay off on GKI"
               exit 1
             fi
+          fi
+          if [ "${ENABLE_NTSYNC}" = "true" ]; then
+            test -e drivers/misc/ntsync.c
+            grep -q 'config NTSYNC' drivers/misc/Kconfig
+            echo "NTsync driver present in tree"
           fi
           # 页大小 / 页表级别必须与官方 boot.img 的 config 完全一致（vendor_dlkm ABI）
           for sym in CONFIG_ARM64_4K_PAGES CONFIG_ARM64_16K_PAGES CONFIG_ARM64_64K_PAGES CONFIG_PGTABLE_LEVELS; do
@@ -822,6 +881,7 @@ jobs:
             echo "susfs_commit: ${SUSFS_COMMIT}"
             echo "droidspaces_enabled: ${ENABLE_DROIDSPACES}"
             echo "cgroup_limits_enabled: ${ENABLE_CGROUP_LIMITS}"
+            echo "ntsync_enabled: ${ENABLE_NTSYNC}"
             echo "toolchain: ${CLANG_REV}"
             echo "manager_apk: SukiSU-Nova-manager.apk"
             echo "manager_apk_sha256: ${SUKISU_APK_SHA256}"
@@ -860,6 +920,9 @@ jobs:
           if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
             title="${title} + cgroup limits"
           fi
+          if [ "${ENABLE_NTSYNC}" = "true" ]; then
+            title="${title} + NTsync"
+          fi
           if [ -n "${TAG_SUFFIX:-}" ]; then
             title="${title} (${TAG_SUFFIX#-})"
           fi
@@ -876,6 +939,8 @@ jobs:
           - SUSFS: $( [ "${ENABLE_SUSFS}" = "true" ] && echo "v2.4.0 (${SUSFS_COMMIT})" || echo "未启用" )
           - 容器支持: $( [ "${ENABLE_DROIDSPACES}" = "true" ] && echo "Droidspaces（SYSVIPC kABI 补丁 + namespace/netfilter 配置）" || echo "未启用" )
           - cgroup 限制: $( [ "${ENABLE_CGROUP_LIMITS}" = "true" ] && echo "已启用 CFS_BANDWIDTH / CGROUP_PIDS（实验，含 cgroup-limits kABI 补丁；请先做真机回归）" || echo "未启用" )
+          - NTsync: $( [ "${ENABLE_NTSYNC}" = "true" ] && echo "已启用（/dev/ntsync，Wine / Proton / Winlator）" || echo "未启用" )
+          - CVE-2026-43499: 6.6.144 上游已包含修复
           - 工具链: ${CLANG_REV}
           - 管理器: SukiSU-Nova-manager.apk (${SUKISU_APK_SHA256})
 
