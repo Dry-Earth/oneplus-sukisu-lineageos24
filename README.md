@@ -20,6 +20,7 @@
 - [疑难排查记录](#-疑难排查记录)
 - [刷入指南](#-刷入指南)
 - [基带分区备份与应急恢复](#-基带分区备份与应急恢复)
+- [辅助模块](#-辅助模块)
 - [常见问题（FAQ）](#-常见问题faq)
 - [版本历史](#-版本历史)
 
@@ -78,6 +79,7 @@
 | `enable_ntsync` | `true` | 集成 NTsync（`/dev/ntsync`，Wine / Proton / Winlator） |
 | `enable_extras` | `true` | 扩展：TTL target / NTFS3 |
 | `enable_usb_serial` | `false` | 额外 USB 串口驱动（CH341 / CP210x / PL2303）；开启时自动用 `-usb` tag |
+| `enable_bbr_default` | `false` | 默认拥塞控制设为 BBR（否则保持 cubic）；也可用 `BBR-enable` 模块运行时切换 |
 | `tag_suffix` | 空 | Release tag 后缀。`-cgroup` = cgroup 正式变体（不占 Latest）；`*-test` = prerelease；其他值原样用于验证构建 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
@@ -99,6 +101,8 @@ build 任务（约 13–20 分钟）
  ├─ [容器] SYSVIPC kABI 补丁；[cgroup 限制] 追加 cgroup-limits kABI 补丁
  ├─ [NTsync] 应用 ntsync 驱动补丁（drivers/misc/ntsync.c + UAPI）
  ├─ [扩展] 合并 TTL / NTFS3；[USB 串口] CH341 / CP210x / PL2303
+ ├─ [BBR] 可选把默认拥塞控制改为 bbr
+ ├─ 打包辅助模块（NTsync-perm.zip / BBR-enable.zip）
  ├─ 校验 CVE-2026-43499 修复仍在（6.6.144 上游已包含）
  ├─ 下载官方 boot.img（带 sha256 校验）
  ├─ 用 magiskboot 解包 + extract-ikconfig 提取真实 .config（含 BTF）
@@ -407,6 +411,48 @@ CONFIG_USB_SERIAL_PL2303=y
 ls -l /dev/ttyUSB* /dev/ttyACM*
 dmesg | grep -iE 'ch341|cp210|pl2303|ftdi'
 ```
+
+---
+
+## 🧩 辅助模块
+
+每次构建都会把两个 Magisk / KernelSU 模块打包进 Release：
+
+| 模块 | 作用 |
+|---|---|
+| `NTsync-perm.zip` | 把 `/dev/ntsync` 标成 `u:object_r:ntsync_device:s0`，并允许 `untrusted_app` / `shell` 读写与 ioctl；Termux / Winlator / Wine 不再被 SELinux 拦 |
+| `BBR-enable.zip` | 运行时把拥塞控制切到 BBR（`fq` + `tcp_fastopen=3` + `tcp_mtu_probing=1`），不需要重刷内核 |
+
+安装：KernelSU / SukiSU / Magisk 管理器 → 模块 → 从本地安装 → 选 zip → 重启。
+
+### NTsync 权限
+
+```bash
+adb shell ls -lZ /dev/ntsync
+# 期望：u:object_r:ntsync_device:s0
+adb shell dmesg | grep ntsync
+```
+
+### BBR 运行时切换
+
+```bash
+adb shell cat /proc/sys/net/ipv4/tcp_congestion_control   # bbr
+adb shell cat /proc/sys/net/core/default_qdisc            # fq
+```
+
+可在 `/data/adb/bbr.conf` 覆盖参数：
+
+```sh
+BBR_QDISC=fq
+BBR_CC=bbr
+BBR_FASTOPEN=3
+BBR_MTU_PROBING=1
+BBR_SLOW_START_AFTER_IDLE=0
+```
+
+### 编译期默认 BBR
+
+不想装模块、希望开机即 BBR，用 `enable_bbr_default=true` 构建。只改 `CONFIG_DEFAULT_TCP_CONG` 字符串，不涉及结构体，kABI / 模块 CRC 不受影响。
 
 ---
 
@@ -779,6 +825,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-01（辅助模块 / BBR）**：Release 附带 `NTsync-perm.zip`（`/dev/ntsync` relabel + `untrusted_app` sepolicy）和 `BBR-enable.zip`（运行时切 BBR + 调参）；新增 `enable_bbr_default` 构建开关。
 - **2026-12-01（扩展功能）**：新增 `enable_extras`（默认开：TTL target / NTFS3）和 `enable_usb_serial`（可选：CH341 / CP210x / PL2303）；USB 版自动使用 `-usb` tag，不占 Latest。nftables 经实测会改 `struct net` 布局、431 个原厂模块 CRC 失配，**不启用**。
 - **2026-12-01（双定时任务）**：定时任务改为每天两次（北京时间 12:23 默认版 / 13:23 cgroup 变体），用 `github.event.schedule` 区分；没有新 nightly 时两套都按 tag 跳过。cgroup 变体为正式 Release 但不占 Latest。
 - **2026-12-01（文档）**：新增「基带分区备份与应急恢复」指南（`persist` / `modem` / `modemst*` / `fsg` 等），作为引入写保护 LSM 的替代方案；容器章节补充「cgroup 是什么」说明。

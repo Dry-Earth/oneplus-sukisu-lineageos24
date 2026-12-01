@@ -64,6 +64,10 @@ on:
         description: "集成额外 USB 串口驱动（CH341 / CP210x / PL2303；会内置 USB_SERIAL）"
         type: boolean
         default: false
+      enable_bbr_default:
+        description: "默认 TCP 拥塞控制设为 BBR（否则保持官方 cubic）"
+        type: boolean
+        default: false
       tag_suffix:
         description: "可选：Release tag 后缀（例如 -droidspaces-test，用于验证构建，不影响稳定版资产）"
         required: false
@@ -129,6 +133,7 @@ jobs:
       ntsync: ${{ steps.meta.outputs.ntsync }}
       extras: ${{ steps.meta.outputs.extras }}
       usb_serial: ${{ steps.meta.outputs.usb_serial }}
+      bbr_default: ${{ steps.meta.outputs.bbr_default }}
       tag_suffix: ${{ steps.meta.outputs.tag_suffix }}
       sukisu_ref: ${{ steps.sukisu.outputs.driver_ref }}
       sukisu_tag: ${{ steps.sukisu.outputs.tag }}
@@ -152,6 +157,7 @@ jobs:
           ENABLE_NTSYNC: ${{ inputs.enable_ntsync }}
           ENABLE_EXTRAS: ${{ inputs.enable_extras }}
           ENABLE_USB_SERIAL: ${{ inputs.enable_usb_serial }}
+          ENABLE_BBR_DEFAULT: ${{ inputs.enable_bbr_default }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           TAG_SUFFIX: ${{ inputs.tag_suffix }}
           DEVICE: ${{ env.DEVICE }}
@@ -172,6 +178,7 @@ jobs:
           if [ -z "${ENABLE_NTSYNC}" ]; then ENABLE_NTSYNC=true; fi
           if [ -z "${ENABLE_EXTRAS}" ]; then ENABLE_EXTRAS=true; fi
           if [ -z "${ENABLE_USB_SERIAL}" ]; then ENABLE_USB_SERIAL=false; fi
+          if [ -z "${ENABLE_BBR_DEFAULT}" ]; then ENABLE_BBR_DEFAULT=false; fi
           # USB 串口版自动加独立 tag，避免覆盖默认稳定版
           if [ -z "${TAG_SUFFIX:-}" ] && [ "${ENABLE_USB_SERIAL}" = "true" ]; then
             if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
@@ -188,7 +195,7 @@ jobs:
             echo "::error::enable_cgroup_limits is experimental; set tag_suffix (e.g. -cgroup-kabi-test)"
             exit 1
           fi
-          export ENABLE_SUSFS ENABLE_DROIDSPACES ENABLE_CGROUP_LIMITS ENABLE_NTSYNC ENABLE_EXTRAS ENABLE_USB_SERIAL TAG_SUFFIX
+          export ENABLE_SUSFS ENABLE_DROIDSPACES ENABLE_CGROUP_LIMITS ENABLE_NTSYNC ENABLE_EXTRAS ENABLE_USB_SERIAL ENABLE_BBR_DEFAULT TAG_SUFFIX
           python3 scripts/resolve_build.py
 
       - name: Resolve latest official SukiSU Nova release
@@ -275,6 +282,7 @@ jobs:
       ENABLE_NTSYNC: ${{ needs.resolve.outputs.ntsync }}
       ENABLE_EXTRAS: ${{ needs.resolve.outputs.extras }}
       ENABLE_USB_SERIAL: ${{ needs.resolve.outputs.usb_serial }}
+      ENABLE_BBR_DEFAULT: ${{ needs.resolve.outputs.bbr_default }}
       TAG_SUFFIX: ${{ needs.resolve.outputs.tag_suffix }}
       SUKISU_REF: ${{ needs.resolve.outputs.sukisu_ref }}
       SUKISU_TAG: ${{ needs.resolve.outputs.sukisu_tag }}
@@ -646,6 +654,7 @@ jobs:
           ENABLE_NTSYNC: ${{ needs.resolve.outputs.ntsync }}
           ENABLE_EXTRAS: ${{ needs.resolve.outputs.extras }}
           ENABLE_USB_SERIAL: ${{ needs.resolve.outputs.usb_serial }}
+          ENABLE_BBR_DEFAULT: ${{ needs.resolve.outputs.bbr_default }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -670,6 +679,9 @@ jobs:
           if [ "${ENABLE_USB_SERIAL}" = "true" ]; then
             args+=(--fragment config/hummer_usbserial.config)
           fi
+          if [ "${ENABLE_BBR_DEFAULT}" = "true" ]; then
+            args+=(--fragment config/hummer_bbr.config)
+          fi
           python3 scripts/prepare_config.py "${args[@]}"
           cd ws/common
           make ARCH=arm64 LLVM=1 olddefconfig
@@ -682,6 +694,7 @@ jobs:
           ENABLE_NTSYNC: ${{ needs.resolve.outputs.ntsync }}
           ENABLE_EXTRAS: ${{ needs.resolve.outputs.extras }}
           ENABLE_USB_SERIAL: ${{ needs.resolve.outputs.usb_serial }}
+          ENABLE_BBR_DEFAULT: ${{ needs.resolve.outputs.bbr_default }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -719,6 +732,9 @@ jobs:
             opts="${opts} CONFIG_USB_SERIAL CONFIG_USB_SERIAL_CH341 \
               CONFIG_USB_SERIAL_CP210X CONFIG_USB_SERIAL_PL2303"
           fi
+          if [ "${ENABLE_BBR_DEFAULT}" = "true" ]; then
+            opts="${opts} CONFIG_TCP_CONG_BBR"
+          fi
           for opt in ${opts}; do
             grep -q "^${opt}=y" .config || {
               echo "::error::missing ${opt} in .config"
@@ -743,6 +759,10 @@ jobs:
             test -e drivers/misc/ntsync.c
             grep -q 'config NTSYNC' drivers/misc/Kconfig
             echo "NTsync driver present in tree"
+          fi
+          if [ "${ENABLE_BBR_DEFAULT}" = "true" ]; then
+            grep -q '^CONFIG_DEFAULT_TCP_CONG="bbr"$' .config
+            echo "BBR is the default congestion control"
           fi
           # 页大小 / 页表级别必须与官方 boot.img 的 config 完全一致（vendor_dlkm ABI）
           for sym in CONFIG_ARM64_4K_PAGES CONFIG_ARM64_16K_PAGES CONFIG_ARM64_64K_PAGES CONFIG_PGTABLE_LEVELS; do
@@ -818,6 +838,10 @@ jobs:
                   "CONFIG_USB_SERIAL_CH341": "y",
                   "CONFIG_USB_SERIAL_CP210X": "y",
                   "CONFIG_USB_SERIAL_PL2303": "y",
+              })
+          if os.environ.get("ENABLE_BBR_DEFAULT") == "true":
+              expected_value.update({
+                  "CONFIG_DEFAULT_TCP_CONG": '"bbr"',
               })
           # Kconfig 计算出来的符号，不写进 .config，允许缺失/变化
           computed = {"CONFIG_MODULE_SCMVERSION", "CONFIG_RUST_IS_AVAILABLE"}
@@ -914,6 +938,15 @@ jobs:
           cd ..
           ls -lh AK3-*.zip
 
+      - name: Package helper modules
+        run: |
+          set -euxo pipefail
+          mkdir -p modules-zip
+          ( cd modules/ntsync && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/NTsync-perm.zip" . >/dev/null )
+          ( cd modules/bbr   && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/BBR-enable.zip" . >/dev/null )
+          unzip -l modules-zip/NTsync-perm.zip
+          unzip -l modules-zip/BBR-enable.zip
+
       - name: Download official SukiSU Nova manager APK
         run: |
           set -euxo pipefail
@@ -949,6 +982,7 @@ jobs:
             echo "ntsync_enabled: ${ENABLE_NTSYNC}"
             echo "extras_enabled: ${ENABLE_EXTRAS}"
             echo "usb_serial_enabled: ${ENABLE_USB_SERIAL}"
+            echo "bbr_default: ${ENABLE_BBR_DEFAULT}"
             echo "toolchain: ${CLANG_REV}"
             echo "manager_apk: SukiSU-Nova-manager.apk"
             echo "manager_apk_sha256: ${SUKISU_APK_SHA256}"
@@ -963,6 +997,7 @@ jobs:
           retention-days: 14
           path: |
             AK3-*.zip
+            modules-zip/*.zip
             boot-*.img
             SukiSU-Nova-manager.apk
             build-info.txt
@@ -1016,6 +1051,8 @@ jobs:
           - NTsync: $( [ "${ENABLE_NTSYNC}" = "true" ] && echo "已启用（/dev/ntsync，Wine / Proton / Winlator）" || echo "未启用" )
           - 扩展功能: $( [ "${ENABLE_EXTRAS}" = "true" ] && echo "nftables / TTL target / NTFS3" || echo "未启用" )
           - USB 串口: $( [ "${ENABLE_USB_SERIAL}" = "true" ] && echo "CH341 / CP210x / PL2303（内置 USB_SERIAL）" || echo "仅厂商提供的 FTDI" )
+          - BBR: $( [ "${ENABLE_BBR_DEFAULT}" = "true" ] && echo "默认拥塞控制 = bbr + fq" || echo "cubic（可装 BBR-enable 模块切换）" )
+          - 辅助模块: NTsync-perm.zip（/dev/ntsync 权限）、BBR-enable.zip（运行时切换 BBR）
           - CVE-2026-43499: 6.6.144 上游已包含修复
           - 工具链: ${CLANG_REV}
           - 管理器: SukiSU-Nova-manager.apk (${SUKISU_APK_SHA256})
@@ -1047,6 +1084,7 @@ jobs:
             echo "release exists, updating assets in place"
             gh release upload "${TAG}" \
               AK3-*.zip \
+              modules-zip/*.zip \
               boot-*.img \
               SukiSU-Nova-manager.apk \
               build-info.txt \
@@ -1068,6 +1106,7 @@ jobs:
             esac
             gh release create "${TAG}" "${create_flags[@]}" \
               AK3-*.zip \
+              modules-zip/*.zip \
               boot-*.img \
               SukiSU-Nova-manager.apk \
               build-info.txt \
