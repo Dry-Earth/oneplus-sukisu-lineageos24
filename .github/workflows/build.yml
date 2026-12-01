@@ -47,7 +47,7 @@ on:
       enable_droidspaces:
         description: "集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置）"
         type: boolean
-        default: false
+        default: true
       tag_suffix:
         description: "可选：Release tag 后缀（例如 -droidspaces-test，用于验证构建，不影响稳定版资产）"
         required: false
@@ -131,9 +131,9 @@ jobs:
           LOS_VERSION: ${{ env.LOS_VERSION }}
         run: |
           set -euo pipefail
-          # schedule 没有 inputs，默认开 SUSFS、关容器支持
+          # schedule 没有 inputs，默认开 SUSFS、开容器支持
           if [ -z "${ENABLE_SUSFS}" ]; then ENABLE_SUSFS=true; fi
-          if [ -z "${ENABLE_DROIDSPACES}" ]; then ENABLE_DROIDSPACES=false; fi
+          if [ -z "${ENABLE_DROIDSPACES}" ]; then ENABLE_DROIDSPACES=true; fi
           export ENABLE_SUSFS ENABLE_DROIDSPACES TAG_SUFFIX
           python3 scripts/resolve_build.py
 

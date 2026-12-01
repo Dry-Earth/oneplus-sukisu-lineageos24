@@ -72,7 +72,7 @@
 | `enable_susfs` | `true` | 是否集成 SUSFS v2.4.0 |
 | `sukisu_ref` | `latest` | SukiSU 分支/标签；`latest` 跟随官方最新 release。开启 SUSFS 时强制用 `builtin-new` |
 | `susfs_commit` | `b41077f9...` | SUSFS 补丁 commit（`gki-android15-6.6`） |
-| `enable_droidspaces` | `false` | 是否集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置） |
+| `enable_droidspaces` | `true` | 是否集成 Droidspaces 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter 配置） |
 | `tag_suffix` | 空 | Release tag 后缀，例如 `-droidspaces-test`；用于验证构建，不影响稳定版资产 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
@@ -233,7 +233,7 @@ adb logcat -b kernel -d | grep -i susfs
 
 ## 🧩 容器支持（Droidspaces，可选）
 
-`enable_droidspaces=true` 时，构建会：
+默认开启（`enable_droidspaces=true`）。开启时，构建会：
 
 - 应用官方 Droidspaces 仓库的 **SYSVIPC kABI 补丁**
   （`001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch`，pin 到 `77e63323...`）。
@@ -369,6 +369,40 @@ pmic-spmi: probe of 0-0d failed with error -5
 
 ---
 
+### 4. kABI / 模块 CRC 验证（CFS_BANDWIDTH / CGROUP_PIDS）
+
+Droidspaces 官方文档明确说，GKI 上开启 `CONFIG_CFS_BANDWIDTH`（`--cpus`）和 `CONFIG_CGROUP_PIDS`（`--pids-limit`）会破坏 kABI、导致原厂模块拒绝加载。为了不靠猜，我们用实际构建 + 手机模块做了验证。
+
+**方法**（工具：`.github/workflows/crc-test.yml`、`scripts/extract_vmlinux_crc.py`、`scripts/compare_vmlinux_crc.py`）：
+
+1. 用官方 `boot.img` 的 `.config` 构建三个变体的 `vmlinux`：
+   - `stock`：纯官方配置
+   - `droidspaces`：官方 + 容器支持（SYSVIPC kABI 补丁 + namespace/netfilter）
+   - `droidspaces-cgroup`：再加 `CONFIG_CFS_BANDWIDTH=y` / `CONFIG_CGROUP_PIDS=y`
+2. 从 `vmlinux` 的 `__crc_*` 符号提取每个导出符号的 CRC（`vmlinux-crc.txt`）。
+3. 从手机拉取 `/vendor_dlkm/lib/modules` + `/system_dlkm/lib/modules`（593 个 `.ko`），解析每个模块 `__versions` 段里的 `(symbol, crc)`。
+4. 逐条比对。CRC 不一致的模块启动时会报 `disagrees about version of symbol`，拒绝加载。
+
+**结果**：
+
+| 配置 | 模块 CRC 不匹配 | 冲突条目 |
+|---|---|---|
+| stock | **0 / 593** | 0 |
+| stock + 容器支持 | **0 / 593** | 0 |
+| stock + 容器 + CFS_BANDWIDTH + CGROUP_PIDS | **524 / 593** | 7045 |
+
+受影响的关键模块：`msm_drm`（显示）、`msm_kgsl`（GPU）、`qca_cld3_*`（Wi-Fi）、`camera`、`ufs_qcom`（存储）、`cfg80211` / `mac80211` / `bluetooth` / `oplus_chg_v2` 等。
+
+**结论**：
+
+- 容器支持本身（`SYSVIPC` kABI 补丁 + namespace/netfilter）**0 冲突**，可以安全默认开启。
+- `CFS_BANDWIDTH` / `CGROUP_PIDS` 会破坏 524 个原厂模块的 CRC，必然 bootloop；保持关闭。
+- 代价只是 `--cpus` 和 `--pids-limit` 两个可选限制不可用；内存限制、NAT、macvlan、overlay、FUSE/TUN、Docker 都正常。
+
+**工具用法**：Actions → `CRC test (cgroup limits kABI)` → Run workflow，会并行构建三个变体并上传各自的 `vmlinux-crc.txt`；本地用 `scripts/compare_vmlinux_crc.py` 对比设备模块。
+
+---
+
 ## 📦 刷入指南
 
 > [!WARNING]
@@ -439,6 +473,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-01（容器支持 / kABI 验证）**：主 workflow 增加 `enable_droidspaces`（默认开启），应用 SYSVIPC kABI 补丁 + 容器配置；新增 `crc-test.yml` 做模块 CRC 对照，实测 `CFS_BANDWIDTH` / `CGROUP_PIDS` 会导致 524/593 个原厂模块 CRC 失配，保持关闭。Droidspaces 容器（Kali、NAT、IPv6、macvlan）已真机验证。
 - **2026-11-29（SukiSU 迁移 / 首个正式 Release）**：主 workflow 从 FinaSU 切换到官方 SukiSU Nova；管理器固定官方 release APK；SUSFS 改为可选开关；支持 `boot_img_url`；修复 SUSFS `setprocattr` 导致 WebView/WebUI 白屏（`isolated_app` 收到 `EINVAL`）。真机验证 root / WebUI / SUSFS / 重启持久性全部通过。
 - **2026-11-29**：SUSFS 更新到 `b41077f9`，修复 `sus_path` 对 isolated process 的错误逻辑。
 - **2026-11-28**：workflow 改为从官方 `build-manifest.xml` 自动解析 kernel / modules / devicetrees commit，并从官方 `boot.img` 提取配置；支持每日定时构建与自动 Release。
