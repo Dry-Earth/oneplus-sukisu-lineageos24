@@ -120,6 +120,7 @@ def main() -> int:
     parser.add_argument("--ntsync", default=os.environ.get("ENABLE_NTSYNC", "true"))
     parser.add_argument("--extras", default=os.environ.get("ENABLE_EXTRAS", "true"))
     parser.add_argument("--usb-serial", default=os.environ.get("ENABLE_USB_SERIAL", "false"))
+    parser.add_argument("--bbr-default", default=os.environ.get("ENABLE_BBR_DEFAULT", "false"))
     parser.add_argument("--tag-suffix", default=os.environ.get("TAG_SUFFIX", ""))
     parser.add_argument("--out", default=os.environ.get("GITHUB_OUTPUT", ""))
     args = parser.parse_args()
@@ -133,6 +134,7 @@ def main() -> int:
     ntsync = str(args.ntsync).strip().lower() in ("1", "true", "yes", "on")
     extras = str(args.extras).strip().lower() in ("1", "true", "yes", "on")
     usb_serial = str(args.usb_serial).strip().lower() in ("1", "true", "yes", "on")
+    bbr_default = str(args.bbr_default).strip().lower() in ("1", "true", "yes", "on")
     variant = "sukisu-susfs" if susfs else "sukisu"
 
     if args.boot_img_url:
@@ -205,6 +207,7 @@ def main() -> int:
         "ntsync": "true" if ntsync else "false",
         "extras": "true" if extras else "false",
         "usb_serial": "true" if usb_serial else "false",
+        "bbr_default": "true" if bbr_default else "false",
         "tag_suffix": suffix,
         "manifest_url": manifest_url,
         "boot_url": boot_url,
