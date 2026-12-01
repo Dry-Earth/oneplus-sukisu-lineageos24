@@ -15,6 +15,7 @@
 
 - [项目特性](#-项目特性)
 - [编译规格](#-编译规格)
+- [相关仓库](#-相关仓库)
 - [工作流使用指南](#-工作流使用指南)
 - [SUSFS 使用指南](#-susfs-使用指南)
 - [疑难排查记录](#-疑难排查记录)
@@ -52,6 +53,43 @@
 | **SUSFS** | v2.4.0（可选，`gki-android15-6.6` @ `b41077f9`） |
 | **管理器** | 官方最新 release 的 `arm64-v8a` APK（构建时解析 + `digest` 校验） |
 | **打包** | magiskboot 重打包 boot.img + AnyKernel3 zip |
+
+---
+
+## 📚 相关仓库
+
+| 仓库 | 作用 | 本项目如何使用 |
+|---|---|---|
+| [LineageOS/android_kernel_oneplus_sm8750](https://github.com/LineageOS/android_kernel_oneplus_sm8750) | 内核源码（`lineage-24.0`，6.6.144） | **必需**：CI 从官方 manifest 解析 commit 后检出，应用补丁并编译 `Image` |
+| [LineageOS/android_kernel_oneplus_sm8750-modules](https://github.com/LineageOS/android_kernel_oneplus_sm8750-modules) | 厂商外置模块源码（audio / camera / graphics / bt 等） | **不参与构建**（只出 `Image`，模块由官方 ROM 的 `vendor_dlkm` / `system_dlkm` 提供）；用于对照模块清单和 CRC |
+| [OnePlusAce5Pro-development/android_device_oneplus_sm8750-common](https://github.com/OnePlusAce5Pro-development/android_device_oneplus_sm8750-common) | sm8750 通用设备树（`seventeen` 分支） | **参考**：页大小、boot 布局、官方内核配置来源、模块 load 列表 |
+| [OnePlusAce5Pro-development/android_device_oneplus_hummer](https://github.com/OnePlusAce5Pro-development/android_device_oneplus_hummer) | hummer 机型设备树（`uwu-17.0` 分支） | **参考**：机型编译 flags、super 分区、props、firmware |
+
+> 设备树仓库不参与本项目的构建；构建仍然以官方 `build-manifest.xml` + 官方 `boot.img` 为准。
+
+### 从设备树确认到的参数
+
+| 参数 | 设备树里的值 | 我们的实现 |
+|---|---|---|
+| 页大小 | `BOARD_KERNEL_PAGESIZE := 4096` | 跟随官方 `boot.img`，配置守卫强制一致 |
+| Image 名 | `BOARD_KERNEL_IMAGE_NAME := Image` | 编译 `arch/arm64/boot/Image` |
+| GKI Image | `BOARD_USES_GENERIC_KERNEL_IMAGE := true` | 一致 |
+| boot 布局 | `dtbo` / `init_boot` / `vendor_boot`，`BOARD_INIT_BOOT_HEADER_VERSION := 4` | 只重打包 `boot.img`，其余保持官方 |
+| 官方内核配置 | `gki_defconfig` + `vendor/sun_perf.config` + `vendor/oplus/sun_perf.config` | 直接从官方 `boot.img` 提取最终 `.config` |
+| 模块加载 | `modules.load`（362）+ `modules.load.system_dlkm`（77），去重 439 | CRC 对照覆盖设备上全部 **593** 个模块，是它的超集 |
+| 附加编译 flags | `CONFIG_OPLUS_DEVICE_DTBS=y`、`CONFIG_HUMMER_DTB=y` | 目前未传（见下） |
+
+### 对我们最有用的三点
+
+1. **参数校验**：页大小、Image 名、`boot/init_boot/vendor_boot` 布局都和我们的实现一致。
+2. **模块对照**：设备树列出的 439 个模块全部存在于设备上；我们的 CRC 测试覆盖 593 个，没有漏测。
+3. **附加编译 flags**：官方构建会传 `CONFIG_OPLUS_DEVICE_DTBS=y` 和 `CONFIG_HUMMER_DTB=y`，我们目前没传。当前内核功能正常（DTB 主要来自 `dtbo` / `vendor_boot`，保持官方），但可以作为后续对照项：如果出现 DTB 相关异常，再把这两个 flags 加进 `make Image`。
+
+### 为什么不直接编译这些仓库
+
+- `kernel` / `modules` 的 commit 由官方 manifest 自动解析，不需要手动 clone。
+- 设备树仓库只用于核对参数和排查问题，不参与构建。
+- 厂商模块（audio / camera / graphics 等）由官方 ROM 的 `vendor_dlkm` / `system_dlkm` 提供；我们只替换 `Image`，避免模块与内核版本错配。
 
 ---
 
@@ -952,6 +990,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（相关仓库）**：README 增加 kernel / modules / device tree 四个仓库的说明与参数核对（4K 页、Image 名、boot 布局、模块清单 439 vs 设备 593）。
 - **2026-12-02（全开版定时 / 管理器更新触发）**：新增北京时间 20:00 的全开版（`-full`）定时任务；`skip` 逻辑改为比较现有 Release 里的管理器版本，SukiSU Nova 发新 release 时也会重建。
 - **2026-12-02（工具链自动跟随）**：clang 版本不再硬编码，改为从官方 manifest 的 `platform/prebuilts/clang/host/linux-x86` commit + 官方 `boot.img` 内核 banner（`based on rXXXXX`）自动解析；镜像/版本变化时无需手动改 pin。
 - **2026-12-02（全功能验证 / CI 稳健性）**：README 增加全功能编译路径与真机验证记录；BBR 默认队列改为 `fq`；CI clang 下载增加 `gzip -t` 校验和整体重试。
