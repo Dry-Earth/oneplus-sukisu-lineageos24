@@ -66,6 +66,7 @@ def main(path: str) -> int:
     entsize = symtab["entsize"] or 24
     count = symtab["size"] // entsize
     found = {}
+    candidates = 0
     for i in range(count):
         off = symtab["offset"] + i * entsize
         st_name = struct.unpack_from("<I", data, off)[0]
@@ -74,27 +75,27 @@ def main(path: str) -> int:
         st_value = struct.unpack_from("<Q", data, off + 8)[0]
         if st_shndx == SHN_UNDEF:
             continue
-        sym_type = st_info & 0xF
-        if sym_type != 1:  # STT_OBJECT
-            continue
         name = read_cstr(strtab, st_name)
+        if name.startswith("__crc_"):
+            candidates += 1
         if not name.startswith("__crc_") or len(name) <= 6:
             continue
         target = name[6:]
         if st_shndx == SHN_ABS:
-            crc = st_value
+            # genksyms emits __crc_<sym> as an absolute symbol holding the CRC
+            crc = st_value & 0xFFFFFFFF
         else:
             sec = sections[st_shndx]
             file_off = sec["offset"] + (st_value - sec["addr"])
-            if file_off + 8 > len(data):
+            if file_off + 4 > len(data):
                 continue
-            crc = struct.unpack_from("<Q", data, file_off)[0]
-        found[target] = crc & 0xFFFFFFFF
+            crc = struct.unpack_from("<I", data, file_off)[0]
+        found[target] = crc
 
     for name in sorted(found):
         print(f"{name}\t0x{found[name]:08x}")
     print(
-        f"extracted {len(found)} exported symbol CRCs",
+        f"extracted {len(found)} exported symbol CRCs (candidates {candidates})",
         file=sys.stderr,
     )
     return 0 if found else 1
