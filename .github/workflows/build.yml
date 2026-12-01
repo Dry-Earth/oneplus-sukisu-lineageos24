@@ -640,6 +640,9 @@ jobs:
                   "CONFIG_NETFILTER_XT_MATCH_RECENT": "y",
                   "CONFIG_IP_SET": "y",
                   "CONFIG_TMPFS_POSIX_ACL": "y",
+                  # 由 NETFILTER_XT_TARGET_LOG / IP6_NF_TARGET_MASQUERADE 级联选中
+                  "CONFIG_NF_LOG_SYSLOG": "y",
+                  "CONFIG_NF_LOG_IPV6": "y",
               })
           # Kconfig 计算出来的符号，不写进 .config，允许缺失/变化
           computed = {"CONFIG_MODULE_SCMVERSION", "CONFIG_RUST_IS_AVAILABLE"}
