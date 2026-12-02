@@ -13,6 +13,7 @@ name: CRC test (cgroup limits kABI)
 #   droidspaces-cgroup-kabi  容器 + 两个 cgroup 限制 + Goldzxcbug 的 kABI 修复补丁
 #   droidspaces-ntsync       容器 + NTsync 驱动（验证新增符号不影响原厂模块 CRC）
 #   droidspaces-extras       容器 + NTsync + TTL/NTFS3 + USB 串口（同上）
+#   droidspaces-nftables     容器 + nftables（验证 struct net 布局不变）
 #
 # 另有 module-coverage 任务：拉取设备树 modules.load 列表，与
 # config/device-tree-modules.txt（基线）和 config/device-modules.txt（设备快照）比对。
@@ -49,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi, droidspaces-ntsync, droidspaces-extras]
+        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi, droidspaces-ntsync, droidspaces-extras, droidspaces-nftables]
     steps:
       - name: Free disk space
         run: |
@@ -190,6 +191,22 @@ jobs:
           test -e drivers/misc/ntsync.c
           grep -q 'obj-$(CONFIG_NTSYNC)' drivers/misc/Makefile
 
+      - name: Apply nftables netns patch (keep struct net ABI)
+        if: matrix.mode == 'droidspaces-nftables'
+        run: |
+          set -euxo pipefail
+          python3 scripts/apply_nftables_netns_patch.py ws/common
+          if grep -rq 'net->nft' \
+            ws/common/include/net/netfilter/nf_tables.h \
+            ws/common/net/netfilter/nf_tables_api.c \
+            ws/common/net/netfilter/nf_tables_core.c; then
+            echo "::error::net->nft references left after patch"
+            exit 1
+          fi
+          grep -q 'struct netns_nftables' ws/common/include/net/netns/nftables.h
+          grep -q 'u8[[:space:]]*gencursor;' ws/common/include/net/netfilter/nf_tables.h
+          test -z "$(find ws/common -name '*.orig' -print -quit)"
+
       - name: Download official boot.img and magiskboot
         run: |
           set -euxo pipefail
@@ -248,6 +265,10 @@ jobs:
                      --fragment config/hummer_extras.config
                      --fragment config/hummer_usbserial.config)
               ;;
+            droidspaces-nftables)
+              args+=(--fragment config/hummer_droidspaces.config
+                     --fragment config/hummer_nftables.config)
+              ;;
             *)
               echo "unknown mode: ${MODE}"
               exit 1
@@ -272,6 +293,20 @@ jobs:
             grep -q '^CONFIG_NTFS3_FS=y' .config
             grep -q '^CONFIG_USB_SERIAL_CH341=y' .config
             echo "extras enabled"
+          fi
+          if [ "${MODE}" = "droidspaces-nftables" ]; then
+            grep -q '^CONFIG_NF_TABLES=y' .config
+            grep -q '^CONFIG_NF_TABLES_INET=y' .config
+            grep -q '^CONFIG_NFT_NAT=y' .config
+            if grep -q '^CONFIG_NF_FLOW_TABLE=y' .config; then
+              echo "::error::NF_FLOW_TABLE adds struct netns_ft to struct net"
+              exit 1
+            fi
+            if grep -q '^CONFIG_NFT_FLOW_OFFLOAD=y' .config; then
+              echo "::error::NFT_FLOW_OFFLOAD requires NF_FLOW_TABLE"
+              exit 1
+            fi
+            echo "nftables enabled"
           fi
 
       - name: Build vmlinux
