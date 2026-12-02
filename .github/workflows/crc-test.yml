@@ -305,6 +305,14 @@ jobs:
               echo "::error::NFT_FLOW_OFFLOAD requires NF_FLOW_TABLE"
               exit 1
             fi
+            if grep -q '^CONFIG_SYN_COOKIES=y' .config; then
+              echo "::error::SYN_COOKIES changes struct tcp_request_sock_ops and 119 symbol CRCs"
+              exit 1
+            fi
+            if grep -q '^CONFIG_NFT_SYNPROXY=y' .config; then
+              echo "::error::NFT_SYNPROXY selects SYN_COOKIES"
+              exit 1
+            fi
             echo "nftables enabled"
           fi
 
