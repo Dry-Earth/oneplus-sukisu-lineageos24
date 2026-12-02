@@ -120,6 +120,7 @@
 | `enable_extras` | `true` | 扩展：TTL target / NTFS3 |
 | `enable_usb_serial` | `false` | 额外 USB 串口驱动（CH341 / CP210x / PL2303）；开启时自动用 `-usb` tag |
 | `enable_bbr_default` | `false` | 默认拥塞控制设为 BBR（否则保持 cubic）；也可用 `BBR-enable` 模块运行时切换 |
+| `enable_nftables` | `false` | 集成 nftables（`NF_TABLES` + `NFT_*`，内建；保持 `struct net` ABI，不含 synproxy / flow offload）。开启且未给后缀时自动用 `-nft-test`（prerelease） |
 | `tag_suffix` | 空 | Release tag 后缀。`-cgroup` = cgroup 正式变体（不占 Latest）；`*-test` = prerelease；其他值原样用于验证构建 |
 | `publish_release` | `true` | 是否创建 GitHub Release（定时任务恒为发布） |
 | `force` | `false` | 即使同 tag 的 Release 已存在也重编 |
@@ -142,6 +143,7 @@ build 任务（约 13–20 分钟）
  ├─ [NTsync] 应用 ntsync 驱动补丁（drivers/misc/ntsync.c + UAPI）
  ├─ [扩展] 合并 TTL / NTFS3；[USB 串口] CH341 / CP210x / PL2303
  ├─ [BBR] 可选把默认拥塞控制改为 bbr
+ ├─ [nftables] 应用 struct net ABI 补丁 + NF_TABLES / NFT_* 配置（可选）
  ├─ 打包辅助模块（NTsync-perm.zip / BBR-enable.zip）
  ├─ 校验 CVE-2026-43499 修复仍在（6.6.144 上游已包含）
  ├─ 下载官方 boot.img（带 sha256 校验）
@@ -439,37 +441,41 @@ adb shell dmesg | grep -i ntsync
 
 > TTL 的真实符号是 `NETFILTER_XT_TARGET_HL`；`IP_NF_TARGET_TTL` 只是兼容 selector，不要写错。
 
-### 为什么没有 nftables
+### nftables（可选，默认关闭）
 
-这是个**真实的 kABI 冲突**，不是缺配置：
+`enable_nftables=true` 时合入 `config/hummer_nftables.config`，并在构建期应用 `scripts/apply_nftables_netns_patch.py`。默认关闭；开启且未指定 `tag_suffix` 时自动使用 `-nft-test`（prerelease，不占 Latest）。
 
-```c
-// include/net/net_namespace.h
-struct net {
-    ...
-#if defined(CONFIG_NF_TABLES) || defined(CONFIG_NF_TABLES_MODULE)
-    struct netns_nftables nft;   // 16 字节
-#endif
-};
-```
+**为什么不能直接开**：`CONFIG_NF_TABLES` 会往 `struct net` 里插入 `struct netns_nftables nft;`（16 字节），后面所有字段偏移改变。实测直接开会导致 **2658 个导出符号 CRC 变化、431 / 593 个原厂模块拒绝加载**。
 
-打开 `CONFIG_NF_TABLES` 会往 `struct net` 中间插 16 字节，后面所有字段偏移全部改变；`struct net *` 出现在几百个导出函数签名里，实测：
+**我们的做法**：这个内核的 nf_tables 已经把绝大部分 per-net 状态放在 `struct nftables_pernet`（`net_generic`）里，`struct net` 只剩一个 8 位 `gencursor`。补丁把它挪进 `struct nftables_pernet`，并删掉 `struct net` 里的 `nft` 成员，`struct net` 与官方完全一致。
+
+CRC 实测（`droidspaces-nftables`）：
 
 | 指标 | 结果 |
 |---|---|
-| 导出符号 CRC 变化 | **2658 个** |
-| 失配的原厂模块 | **431 / 593** |
-| 冲突条目 | **2978** |
+| 原厂模块 CRC 失配 | **0 / 593** |
+| 已有符号 CRC 变化 | **0** |
+| 新增导出符号 | 63 |
 
-受影响包括 `qca_cld3_*`（Wi-Fi）、`bluetooth`、`cfg80211`、`mac80211`、`rmnet_core`、`msm_kgsl`、`sched-walt` 等，刷进去必 bootloop。
+**刻意关闭**：
 
-cgroup 那次能救，是因为社区有现成补丁把状态挪出 `struct cgroup`；nftables 没有这类补丁，要做就得自己改 `net->nft` 的存储方式（几十处访问点），风险和收益不成比例。所以**不默认启用**。
+- `CONFIG_NFT_SYNPROXY` → 会 `select CONFIG_SYN_COOKIES`，改变 `struct tcp_request_sock_ops`，导致 119 个符号 CRC 变化（`__skb_get_hash`，影响 `mac80211` / `qca_cld3`）；
+- `CONFIG_NF_FLOW_TABLE` / `CONFIG_NFT_FLOW_OFFLOAD` → 会往 `struct net` 加 `struct netns_ft ft`，同样破坏 ABI。
 
-如果容器里确实需要 `nft` / 新版 `ufw`，目前的选择是：
+所以这个版本支持 table / chain / rule / NAT / set / map / log / counter 等常用功能，但**没有 synproxy 表达式，也没有硬件 flow offload**。
 
-- 继续用 iptables-legacy（`iptables` 命令仍可用，只是 `nft` 不行）
-- 或者接受 431 个模块失配（不可行）
-- 或者等后续有人做出 `net->nft` 的 kABI 补丁
+**使用**：
+
+```bash
+# 内核支持确认
+zcat /proc/config.gz | grep -E '^CONFIG_NF_TABLES=|^CONFIG_NFT_NAT='
+nft list ruleset
+nft add table inet test
+nft add chain inet test c '{ type filter hook input priority 0; }'
+nft add rule inet test c tcp dport 22 counter accept
+```
+
+LineageOS 默认不带 `nft` 命令，可以从 Magisk 模块或容器（Kali）里使用；内核支持本身不会改变 netd 的 iptables 行为。
 
 ### USB 串口（可选，默认关闭）
 
@@ -1072,6 +1078,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（nftables）**：新增 `enable_nftables` 开关（默认关）和补丁后 CRC 模式；`scripts/apply_nftables_netns_patch.py` 把 `gencursor` 挪进 `nftables_pernet`，保持 `struct net` ABI。实测 **0/593** 模块失配、0 个已有符号 CRC 变化。刻意关闭 `NFT_SYNPROXY`（`SYN_COOKIES`）和 `NF_FLOW_TABLE`（`netns_ft`）。开启时自动生成 `-nft-test` 预发布 tag。
 - **2026-12-02（真机体检 / 排错文档）**：README 新增「真机长期运行健康检查」和「DTB flags 说明」两节，记录 `sched_walt` WARN、loadavg 假负载、droidspaces AVC、`pfifo_fast` 覆盖、NTsync 标签等良性日志的判定方法与复现命令。
 - **2026-12-02（模块覆盖 CI）**：`crc-test.yml` 增加 `Module coverage` 任务，自动比对设备树 439 个 `modules.load` 与设备快照 593 个；新增 `config/device-modules.txt`、`config/device-tree-modules.txt`、`scripts/check_module_coverage.py`。
 - **2026-12-02（相关仓库）**：README 增加 kernel / modules / device tree 四个仓库的说明与参数核对（4K 页、Image 名、boot 布局、模块清单 439 vs 设备 593）。
