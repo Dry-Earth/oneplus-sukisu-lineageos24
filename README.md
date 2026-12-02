@@ -77,13 +77,13 @@
 | boot 布局 | `dtbo` / `init_boot` / `vendor_boot`，`BOARD_INIT_BOOT_HEADER_VERSION := 4` | 只重打包 `boot.img`，其余保持官方 |
 | 官方内核配置 | `gki_defconfig` + `vendor/sun_perf.config` + `vendor/oplus/sun_perf.config` | 直接从官方 `boot.img` 提取最终 `.config` |
 | 模块加载 | `modules.load`（362）+ `modules.load.system_dlkm`（77），去重 439 | CRC 对照覆盖设备上全部 **593** 个模块；另有 `Module coverage` 任务自动比对两者 |
-| 附加编译 flags | `CONFIG_OPLUS_DEVICE_DTBS=y`、`CONFIG_HUMMER_DTB=y`（devicetrees 的 make 变量） | 只影响 dtbo/DTB 构建；我们只编 `Image` 并保持官方 dtbo，不需要传 |
+| 附加编译 flags | `CONFIG_HUMMER_DTB=y`（devicetrees/oplus/Makefile）、`CONFIG_OPLUS_DEVICE_DTBS=y`（sm8750 此版本未引用） | 都只影响 dtbo/DTB 构建；我们只编 `Image` 并保持官方 dtbo，不需要传 |
 
 ### 对我们最有用的三点
 
 1. **参数校验**：页大小、Image 名、`boot/init_boot/vendor_boot` 布局都和我们的实现一致。
 2. **模块对照**：设备树列出的 439 个模块全部存在于设备上；我们的 CRC 测试覆盖 593 个，没有漏测。`crc-test.yml` 里的 **`Module coverage`** 任务会自动拉取设备树的 `modules.load` 列表，与 `config/device-tree-modules.txt`（基线）和 `config/device-modules.txt`（设备快照）比对；设备树增删模块或期望模块在设备上缺失时会直接失败。
-3. **附加编译 flags**：`CONFIG_OPLUS_DEVICE_DTBS=y` 和 `CONFIG_HUMMER_DTB=y` 是 **devicetrees 仓库的 make 变量**，不是内核 Kconfig。它们只决定 `hummer-24811-sun-overlay.dtbo` 等 DTB/DTBO 是否参与构建；我们只编 `Image`、`dtbo`/`vendor_boot` 保持官方，所以不需要传。哪天真要自己构建 dtbo，再把它们加到 `make dtbs` 即可。
+3. **附加编译 flags**：`CONFIG_HUMMER_DTB=y` 和 `CONFIG_OPLUS_DEVICE_DTBS=y` 是 **devicetrees 仓库的 make 变量**，不是内核 Kconfig。`CONFIG_HUMMER_DTB` 在 `oplus/Makefile` 里选择 `hummer-24811-sun-overlay.dtbo`；`CONFIG_OPLUS_DEVICE_DTBS` 在 sm8550 / sm8650 的 `qcom/audio|display|camera` Kbuild 里使用，**sm8750 当前 devicetrees 没有引用它**（设备树仍会传，属无害遗留）。两者都只影响 dtbo/DTB 构建；我们只编 `Image`、`dtbo`/`vendor_boot` 保持官方，所以不需要传。哪天真要自己构建 dtbo，再加到 `make dtbs` 即可。
 
 ### 为什么不直接编译这些仓库
 
@@ -809,6 +809,85 @@ NTsync 则是完全增量：与 stock 相比 **0 个已有符号的 CRC 变化**
 
 ---
 
+### 5. 真机长期运行健康检查（2026-12-02）
+
+**背景**：`-full` 内核连续运行 11 小时（`6.6.144-4k-g01ee97578159`，期间一次手动重启），做了一次完整日志体检。结论：**没有内核级错误**，只有下面几类"看起来吓人、实际良性"的日志。
+
+**检查结果**
+
+| 检查项 | 结果 |
+|---|---|
+| `Oops` / `BUG:` / `Kernel panic` / `Unable to handle` | 0 |
+| `hung task` / `RCU stall` / `soft lockup` | 0 |
+| `WARNING:` | 1（`sched_walt`，见下） |
+| 模块 `disagrees about version` / `Unknown symbol` | **0** |
+| OOM / GPU fault / UFS / MMC 错误 | 0 |
+| `pstore` / `last_kmsg` | 空 |
+| `ro.boot.bootreason` | `reboot,`（手动重启，不是 panic / watchdog） |
+| 运行特性 | NTSYNC / NTFS3 / TTL / CGROUP_PIDS / BBR / SUSFS 在设备 `/proc/config.gz` 中均为 `y` |
+
+#### 良性日志判定
+
+| 日志 | 是什么 | 要不要处理 |
+|---|---|---|
+| `WARNING ... rq->balance_callback && ... [sched_walt]` | 高通 WALT 的厂商 hook 在 `try_to_wake_up()` 里 pin rq 锁，撞上上游 `rq_pin_lock()` 的调试断言（`kernel/sched/sched.h:1654`）。11 小时只出现 1 次，由 GPU `msm_kgsl` 唤醒触发 | **不用**。只 taint `W`，没有 Oops；我们没改 `kernel/sched`，模块 CRC 也是 0/593 |
+| `load average: 11.xx` 但 CPU 几乎全空闲 | 8 个 `cpudmof/N` + `adci_thread` + `usbtemp_kthread` 长期处于不可中断睡眠（D 状态），Linux 会把它们算进 loadavg | **不用**。`ps -A -o STAT,PID,NAME \| grep '^D'` 可看到，是 OPLUS DMOF 的设计 |
+| `WARNING ... pmic_arb_wait_for_done` | 原厂 SPMI PMIC 驱动 probe 超时 | **不用**，见上一节 |
+| `avc: denied { accept } ... comm="droidspaces" ... permissive=1` | droidspaces 自己的策略缺 `accept` 规则，实际已被 permissive 放行 | 不影响使用；介意日志可加 `allow droidspacesd droidspacesd:unix_stream_socket accept;` |
+| `/dev/ntsync` 标签是 `gpu_device` | 没装 `NTsync-perm.zip`；权限 666，功能正常 | 想改成 `ntsync_device` 就装该模块 |
+| `/proc/kallsyms` 搜不到 `susfs` 符号 | `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y`，符号被主动隐藏 | **不用**，是设计如此 |
+| `net.core.default_qdisc = pfifo_fast` | Android init 用 sysctl 覆盖了编译默认值；`fq` 已内建，BBR 本身有内部 pacing | 想要 `fq` 就装 `BBR-enable.zip`，或手动 `echo fq > /proc/sys/net/core/default_qdisc` |
+| `/data/system/dropbox/system_server_pre_watchdog@...` | 上次开机时 I/O pressure 46%，`StorageManagerService` monitor 阻塞 15 秒；watchdog 没有杀进程 | 偶发可忽略；频繁出现再查存储/后台更新 |
+| `/data/tombstones` 里的 `me.bmax.apatch` / `org.cromite.cromite` | 用户态崩溃，时间早于本次开机 | 建议卸载 APatch：当前是 SukiSU 内核，APatch 管理器没有对应补丁，会持续崩溃 |
+
+#### 复现这次检查
+
+```bash
+adb root
+
+# 内核坏味道（全部应为 0）
+adb shell "dmesg | grep -cE 'Oops|BUG:|Kernel panic|Unable to handle|hung task|RCU stall|soft lockup'"
+
+# 模块 CRC 拒绝（应为 0）
+adb shell "dmesg | grep -cE 'disagrees about version|invalid module format|Unknown symbol'"
+
+# taint / 启动原因
+adb shell "cat /proc/sys/kernel/tainted; getprop ro.boot.bootreason"
+
+# 假负载来源
+adb shell "ps -A -o STAT,PID,NAME | grep '^D'"
+
+# 用户态崩溃（确认时间是否早于本次开机）
+adb shell "ls -l /data/tombstones"
+```
+
+`taint = 4608` = `4096`（OOT 模块）+ `512`（WARN），与稳定版一致。
+
+---
+
+### 6. `CONFIG_HUMMER_DTB` / `CONFIG_OPLUS_DEVICE_DTBS` 要不要传？
+
+**结论：只编 `Image` 时不需要。**
+
+这两个不是内核 Kconfig，而是 **`android_kernel_oneplus_sm8750-devicetrees` 仓库的 make 变量**：
+
+```make
+# devicetrees/oplus/Makefile
+else ifeq ($(CONFIG_HUMMER_DTB),y)
+OPLUS_SUN_BOARDS += hummer-24811-sun-overlay.dtbo
+```
+
+- `CONFIG_HUMMER_DTB=y`：选择 hummer 机型 overlay（`hummer-24811-sun-overlay.dtbo`）。
+- `CONFIG_OPLUS_DEVICE_DTBS=y`：在 sm8550 / sm8650 的 `qcom/audio|display|camera` Kbuild 里控制设备 DTB 是否参与构建；**当前 sm8750 devicetrees 没有引用它**。设备树 `BoardConfigCommon.mk` 仍会通过 `TARGET_KERNEL_ADDITIONAL_FLAGS` 传，属于无害遗留。
+- 两者只影响 `make dtbs` 的产物（`dtbo` / DTB），不影响 `arch/arm64/boot/Image`。本项目只替换 `boot.img` 里的 `Image`，`dtbo` / `vendor_boot` 保持官方，所以传了也是 no-op。
+- 哪天真要自己构建 dtbo，再用：
+
+  ```bash
+  make dtbs CONFIG_HUMMER_DTB=y CONFIG_OPLUS_DEVICE_DTBS=y
+  ```
+
+---
+
 ## 📦 刷入指南
 
 > [!WARNING]
@@ -983,6 +1062,9 @@ A：先在管理器里找“拓展功能 / SUSFS”，或用 `ksud susfs status`
 **Q：刷完 WebUI 白屏？**
 A：先确认刷的是带修复的版本（boot.img 里能搜到 `setprocattr EINVAL fallback`），再抓 `logcat` 看 `selinux_android_setcontext`。如果还有问题，参考上面的排查记录。
 
+**Q：dmesg 里有 `sched_walt` WARNING，或者 load average 一直 11，要紧吗？**
+A：见「疑难排查记录 → 5. 真机长期运行健康检查」。`sched_walt` 那条是高通 WALT 撞上上游调试断言，只 taint `W`；loadavg 11 是厂商 D 状态线程造成的假负载，CPU 实际接近全闲。
+
 **Q：定时 workflow 会自己停吗？**
 A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 Run 一次即可恢复。
 
@@ -990,6 +1072,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（真机体检 / 排错文档）**：README 新增「真机长期运行健康检查」和「DTB flags 说明」两节，记录 `sched_walt` WARN、loadavg 假负载、droidspaces AVC、`pfifo_fast` 覆盖、NTsync 标签等良性日志的判定方法与复现命令。
 - **2026-12-02（模块覆盖 CI）**：`crc-test.yml` 增加 `Module coverage` 任务，自动比对设备树 439 个 `modules.load` 与设备快照 593 个；新增 `config/device-modules.txt`、`config/device-tree-modules.txt`、`scripts/check_module_coverage.py`。
 - **2026-12-02（相关仓库）**：README 增加 kernel / modules / device tree 四个仓库的说明与参数核对（4K 页、Image 名、boot 布局、模块清单 439 vs 设备 593）。
 - **2026-12-02（全开版定时 / 管理器更新触发）**：新增北京时间 20:00 的全开版（`-full`）定时任务；`skip` 逻辑改为比较现有 Release 里的管理器版本，SukiSU Nova 发新 release 时也会重建。
