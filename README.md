@@ -76,14 +76,14 @@
 | GKI Image | `BOARD_USES_GENERIC_KERNEL_IMAGE := true` | 一致 |
 | boot 布局 | `dtbo` / `init_boot` / `vendor_boot`，`BOARD_INIT_BOOT_HEADER_VERSION := 4` | 只重打包 `boot.img`，其余保持官方 |
 | 官方内核配置 | `gki_defconfig` + `vendor/sun_perf.config` + `vendor/oplus/sun_perf.config` | 直接从官方 `boot.img` 提取最终 `.config` |
-| 模块加载 | `modules.load`（362）+ `modules.load.system_dlkm`（77），去重 439 | CRC 对照覆盖设备上全部 **593** 个模块，是它的超集 |
-| 附加编译 flags | `CONFIG_OPLUS_DEVICE_DTBS=y`、`CONFIG_HUMMER_DTB=y` | 目前未传（见下） |
+| 模块加载 | `modules.load`（362）+ `modules.load.system_dlkm`（77），去重 439 | CRC 对照覆盖设备上全部 **593** 个模块；另有 `Module coverage` 任务自动比对两者 |
+| 附加编译 flags | `CONFIG_OPLUS_DEVICE_DTBS=y`、`CONFIG_HUMMER_DTB=y`（devicetrees 的 make 变量） | 只影响 dtbo/DTB 构建；我们只编 `Image` 并保持官方 dtbo，不需要传 |
 
 ### 对我们最有用的三点
 
 1. **参数校验**：页大小、Image 名、`boot/init_boot/vendor_boot` 布局都和我们的实现一致。
-2. **模块对照**：设备树列出的 439 个模块全部存在于设备上；我们的 CRC 测试覆盖 593 个，没有漏测。
-3. **附加编译 flags**：官方构建会传 `CONFIG_OPLUS_DEVICE_DTBS=y` 和 `CONFIG_HUMMER_DTB=y`，我们目前没传。当前内核功能正常（DTB 主要来自 `dtbo` / `vendor_boot`，保持官方），但可以作为后续对照项：如果出现 DTB 相关异常，再把这两个 flags 加进 `make Image`。
+2. **模块对照**：设备树列出的 439 个模块全部存在于设备上；我们的 CRC 测试覆盖 593 个，没有漏测。`crc-test.yml` 里的 **`Module coverage`** 任务会自动拉取设备树的 `modules.load` 列表，与 `config/device-tree-modules.txt`（基线）和 `config/device-modules.txt`（设备快照）比对；设备树增删模块或期望模块在设备上缺失时会直接失败。
+3. **附加编译 flags**：`CONFIG_OPLUS_DEVICE_DTBS=y` 和 `CONFIG_HUMMER_DTB=y` 是 **devicetrees 仓库的 make 变量**，不是内核 Kconfig。它们只决定 `hummer-24811-sun-overlay.dtbo` 等 DTB/DTBO 是否参与构建；我们只编 `Image`、`dtbo`/`vendor_boot` 保持官方，所以不需要传。哪天真要自己构建 dtbo，再把它们加到 `make dtbs` 即可。
 
 ### 为什么不直接编译这些仓库
 
@@ -990,6 +990,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-02（模块覆盖 CI）**：`crc-test.yml` 增加 `Module coverage` 任务，自动比对设备树 439 个 `modules.load` 与设备快照 593 个；新增 `config/device-modules.txt`、`config/device-tree-modules.txt`、`scripts/check_module_coverage.py`。
 - **2026-12-02（相关仓库）**：README 增加 kernel / modules / device tree 四个仓库的说明与参数核对（4K 页、Image 名、boot 布局、模块清单 439 vs 设备 593）。
 - **2026-12-02（全开版定时 / 管理器更新触发）**：新增北京时间 20:00 的全开版（`-full`）定时任务；`skip` 逻辑改为比较现有 Release 里的管理器版本，SukiSU Nova 发新 release 时也会重建。
 - **2026-12-02（工具链自动跟随）**：clang 版本不再硬编码，改为从官方 manifest 的 `platform/prebuilts/clang/host/linux-x86` commit + 官方 `boot.img` 内核 banner（`based on rXXXXX`）自动解析；镜像/版本变化时无需手动改 pin。

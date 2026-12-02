@@ -13,6 +13,9 @@ name: CRC test (cgroup limits kABI)
 #   droidspaces-cgroup-kabi  容器 + 两个 cgroup 限制 + Goldzxcbug 的 kABI 修复补丁
 #   droidspaces-ntsync       容器 + NTsync 驱动（验证新增符号不影响原厂模块 CRC）
 #   droidspaces-extras       容器 + NTsync + TTL/NTFS3 + USB 串口（同上）
+#
+# 另有 module-coverage 任务：拉取设备树 modules.load 列表，与
+# config/device-tree-modules.txt（基线）和 config/device-modules.txt（设备快照）比对。
 
 on:
   workflow_dispatch:
@@ -302,3 +305,35 @@ jobs:
             ws/common/System.map
             bootwork/stock.config
             ws/common/.config
+
+  module-coverage:
+    name: Module coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Fetch device tree module lists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEVICE_TREE_REPO: OnePlusAce5Pro-development/android_device_oneplus_sm8750-common
+          DEVICE_TREE_REF: 1a22fcf838e7c2071e31224fa4d62f625fca9c06
+        run: |
+          set -euxo pipefail
+          for f in modules.load modules.load.system_dlkm; do
+            gh api "repos/${DEVICE_TREE_REPO}/contents/$f?ref=${DEVICE_TREE_REF}" \
+              -H "Accept: application/vnd.github.raw" > "/tmp/$f"
+          done
+          wc -l /tmp/modules.load /tmp/modules.load.system_dlkm
+
+      - name: Compare module coverage
+        run: |
+          set -euxo pipefail
+          python3 scripts/check_module_coverage.py \
+            --device config/device-modules.txt \
+            --baseline config/device-tree-modules.txt \
+            --vendor /tmp/modules.load \
+            --system /tmp/modules.load.system_dlkm
