@@ -183,6 +183,8 @@ build 任务（约 13–20 分钟）
 | 可选 USB 串口变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-usb` | ❌ | 默认 + CH341 / CP210x / PL2303 |
 | cgroup + USB | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup-usb` | ❌ | 两者都带 |
 | **全开版** | `lineage-24.0-<日期>-hummer-sukisu-susfs-full` | ❌ | 默认 + cgroup + USB 串口 + BBR 默认 |
+| nftables 测试 | `lineage-24.0-<日期>-hummer-sukisu-susfs-nft-test` | ❌ | 默认 + nftables（不含 synproxy / flow offload） |
+| 全开 + nftables | `lineage-24.0-<日期>-hummer-sukisu-susfs-full-nft-test` | ❌ | 全开 + nftables |
 
 带 `tag_suffix` 的版本都是正式 Release（不是 prerelease），但**不占用 Latest 标记**；只有 `*-test` 后缀才是 prerelease。默认版用空 suffix 构建，占 Latest。
 
@@ -477,6 +479,8 @@ nft add rule inet test c tcp dport 22 counter accept
 
 LineageOS 默认不带 `nft` 命令，可以从 Magisk 模块或容器（Kali）里使用；内核支持本身不会改变 netd 的 iptables 行为。
 
+完整的补丁原理、CRC 对比、构建开关和真机测试记录见 [`docs/nftables.md`](docs/nftables.md)。
+
 ### USB 串口（可选，默认关闭）
 
 `enable_usb_serial=true` 时额外合入 `config/hummer_usbserial.config`：
@@ -556,6 +560,7 @@ BBR_SLOW_START_AFTER_IDLE=0
 | TTL / NTFS3 | `hummer_extras.config` | `CONFIG_NETFILTER_XT_TARGET_HL=y` / `CONFIG_NTFS3_FS=y` |
 | USB 串口 | `hummer_usbserial.config` | `USB_SERIAL` + `CH341` / `CP210X` / `PL2303` |
 | BBR 默认 | `hummer_bbr.config`（选 `DEFAULT_BBR` + `DEFAULT_FQ`） | `DEFAULT_TCP_CONG="bbr"` / `DEFAULT_NET_SCH="fq"` |
+| nftables | `scripts/apply_nftables_netns_patch.py` + `hummer_nftables.config` | `net->nft` 0 处 / `gencursor` 在 `nftables_pernet` / `NF_TABLES=y` |
 | 辅助模块 | `modules/ntsync`、`modules/bbr` 打 zip | 随 Release 上传 |
 
 ### CRC 结果
@@ -565,8 +570,9 @@ BBR_SLOW_START_AFTER_IDLE=0
 | 容器 + 扩展（TTL / NTFS3 / USB 串口） | **0 / 593** |
 | 容器 + cgroup kABI 补丁 | **0 / 593** |
 | 容器 + NTsync | **0 / 593** |
+| 容器 + nftables（`gencursor` → `nftables_pernet`） | **0 / 593**（0 个已有符号 CRC 变化，新增 63 个符号） |
 
-`-full` 是三者组合，没有单独跑一次矩阵，但每项都是 0 变化；真机 `dmesg` 也没有任何 `disagrees about version`。
+`-full` 是这些功能的组合，`-full-nft` 再叠加 nftables；每一项单独验证都是 0 变化，真机 `dmesg` 也没有任何 `disagrees about version`。
 
 ### 真机验证（`-full` 内核）
 
@@ -601,11 +607,59 @@ ls /sys/bus/usb-serial/drivers                   # ch341-uart cp210x pl2303
 - 关键模块（`msm_drm` / `msm_kgsl` / `qca_cld3_*` / `sched_walt`）全部加载
 - 0 条 CRC 拒绝，0 次 BUG/panic
 
+### 真机验证（`-full-nft` 内核，2026-12-02）
+
+在 `-full` 基础上只增加 nftables，Release tag：
+
+```
+lineage-24.0-20261127-hummer-sukisu-susfs-full-nft-test
+```
+
+与 `-full` 的 `.config` 逐项对比：**只有 40 行差异，全部是 nftables 相关**（cgroup / USB / BBR 完全一致）。
+
+| 检查 | 结果 |
+|---|---|
+| 内核 | `6.6.144-4k-g01ee97578159`，构建时间 `Wed Dec 2 08:46:21 UTC 2026` |
+| `CONFIG_NF_TABLES` / `INET` / `NETDEV` | 全部 `=y` |
+| `CONFIG_NFT_NAT` / `NFT_COMPAT` | `=y` |
+| `SYN_COOKIES` / `NFT_SYNPROXY` / `NF_FLOW_TABLE` | 未设置 |
+| nftables 内核符号 | **1041 个**（`nf_tables_newtable`、`nft_do_chain`、`nft_do_chain_ipv4` 等） |
+| 原厂模块 CRC 拒绝 | **0**（570 个模块加载） |
+| 关键模块 | `msm_drm` / `msm_kgsl` / `qca_cld3_peach_v2` / `camera` / `oplus_chg_v2` / `sched_walt` 全部加载 |
+| cgroup CPU | `quota=50000 / period=100000`，3 秒忙循环 `nr_throttled=29/30`、`throttled_time≈1.43s` |
+| cgroup PID | `pids.max=1` 时第 2 个进程无法加入，`pids.current=1` |
+| NTSync / TTL / NTFS3 | 全部注册 |
+| USB 串口 | `ch341-uart` / `cp210x` / `pl2303` 已注册 |
+| BBR | 默认 `bbr` + `fq` |
+| 日志 | 无 nftables 报错；WARNING 仅为已知的 `pmic_arb_wait_for_done` 等 |
+
+**nftables 实际下发规则**（用临时 Debian `nft 1.1.7` + Kali 的 glibc，在 `unshare -n` 新网络命名空间里执行，不影响主机）：
+
+```nft
+table inet nftverify {
+	set s {
+		type ipv4_addr
+		elements = { 192.0.2.1 }
+	}
+	chain input {
+		type filter hook input priority filter; policy accept;
+		tcp dport 12345 counter packets 0 bytes 0 accept
+	}
+}
+```
+
+创建 table / chain / rule / set / element → 查询 → 删除，全部成功；退出 netns 后规则自动消失。测试用的 `nft` 二进制、`libnftables`、脚本和临时 cgroup 已全部清理。
+
+详细的补丁原理、CRC 数据和测试步骤见 [`docs/nftables.md`](docs/nftables.md)。
+
 ### 已知细节
 
 - `CONFIG_DEFAULT_TCP_CONG` / `CONFIG_DEFAULT_NET_SCH` 是 Kconfig choice 推导出来的字符串，构建时必须选 `DEFAULT_BBR` / `DEFAULT_FQ`，不能直接赋值。
 - 早期 `-full` 构建只改了 `DEFAULT_TCP_CONG`，默认 qdisc 仍是 `pfifo_fast`；`hummer_bbr.config` 已补上 `DEFAULT_FQ`，之后的 BBR 构建默认就是 `fq`。
 - CI 的 clang 下载增加了 `gzip -t` 完整性校验和整体重试，避免下载截断导致 `tar` 失败。
+- nftables 的 ABI 补丁只删除 `struct net` 里的 `nft` 成员、把 `gencursor` 挪进已有的 `nftables_pernet`；**不要**再顺手打开 `NFT_SYNPROXY`（会 select `SYN_COOKIES`）或 `NF_FLOW_TABLE`，否则 CRC 会重新变化。
+- LineageOS 默认不带 `nft` 命令；内核支持不等于系统自动使用 nftables，netd 仍然走 iptables-legacy。需要 `nft` 时从 Magisk 模块或容器里使用。
+- `droidspaces --volatile` 在 f2fs 上不能用（OverlayFS lowerdir 不支持），临时容器测试要用 rootfs 镜像或非 volatile 模式。
 
 ---
 
@@ -1078,7 +1132,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
-- **2026-12-02（nftables）**：新增 `enable_nftables` 开关（默认关）和补丁后 CRC 模式；`scripts/apply_nftables_netns_patch.py` 把 `gencursor` 挪进 `nftables_pernet`，保持 `struct net` ABI。实测 **0/593** 模块失配、0 个已有符号 CRC 变化。刻意关闭 `NFT_SYNPROXY`（`SYN_COOKIES`）和 `NF_FLOW_TABLE`（`netns_ft`）。开启时自动生成 `-nft-test` 预发布 tag。
+- **2026-12-02（nftables）**：新增 `enable_nftables` 开关（默认关）和补丁后 CRC 模式；`scripts/apply_nftables_netns_patch.py` 把 `gencursor` 挪进 `nftables_pernet`，保持 `struct net` ABI。CRC 实测 **0/593**、0 个已有符号 CRC 变化、新增 63 个符号。已发布 `-full-nft-test` 并真机验证：nft 规则 / set 可正常下发、CPU/PID cgroup 实测生效、570 个模块 0 CRC 拒绝。刻意关闭 `NFT_SYNPROXY`（`SYN_COOKIES`）和 `NF_FLOW_TABLE`（`netns_ft`）。详细记录见 [`docs/nftables.md`](docs/nftables.md)。
 - **2026-12-02（真机体检 / 排错文档）**：README 新增「真机长期运行健康检查」和「DTB flags 说明」两节，记录 `sched_walt` WARN、loadavg 假负载、droidspaces AVC、`pfifo_fast` 覆盖、NTsync 标签等良性日志的判定方法与复现命令。
 - **2026-12-02（模块覆盖 CI）**：`crc-test.yml` 增加 `Module coverage` 任务，自动比对设备树 439 个 `modules.load` 与设备快照 593 个；新增 `config/device-modules.txt`、`config/device-tree-modules.txt`、`scripts/check_module_coverage.py`。
 - **2026-12-02（相关仓库）**：README 增加 kernel / modules / device tree 四个仓库的说明与参数核对（4K 页、Image 名、boot 布局、模块清单 439 vs 设备 593）。
