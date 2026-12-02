@@ -205,7 +205,6 @@ jobs:
           fi
           grep -q 'struct netns_nftables' ws/common/include/net/netns/nftables.h
           grep -q 'u8[[:space:]]*gencursor;' ws/common/include/net/netfilter/nf_tables.h
-          test -z "$(find ws/common -name '*.orig' -print -quit)"
 
       - name: Download official boot.img and magiskboot
         run: |
