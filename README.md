@@ -498,6 +498,10 @@ LineageOS 默认不带 `nft` 命令，可以从 Magisk 模块或容器（Kali）
 - 用户态元模块 GPL-3.0，不随本仓库或 Release 分发，需要用户自行安装
 - `enable_nomount=false` 可关闭；关闭时不会复制源码、也不会出现 `CONFIG_NOMOUNT`
 
+**使用**：安装 NoMount 元模块 → 重启 → 确认 `nm version` 有输出、dmesg 里没有 `Loading LKM`；带 `system/` 的普通模块会由 `metamount.sh` 自动注入。手动规则用 `nm rule ...`，重启不保留。
+
+**注意**：只能有一个 metamodule（不能再装 `meta-overlayfs`）；不要对同一个路径同时用 SUSFS `sus_path` 和 `nm rule`，也不要对同一个 App 同时配两套 UID 过滤。
+
 详细说明见 [`docs/nomount.md`](docs/nomount.md)。
 
 ### USB 串口（可选，默认关闭）
@@ -671,6 +675,28 @@ table inet nftverify {
 创建 table / chain / rule / set / element → 查询 → 删除，全部成功；退出 netns 后规则自动消失。测试用的 `nft` 二进制、`libnftables`、脚本和临时 cgroup 已全部清理。
 
 详细的补丁原理、CRC 数据和测试步骤见 [`docs/nftables.md`](docs/nftables.md)。
+
+### 真机验证（NoMount 内建，2026-12-03）
+
+在 `-full-nft` 基础上加入 NoMount 内建，Release tag：
+
+```
+lineage-24.0-20261127-hummer-sukisu-susfs-full-nomount-nft
+```
+
+| 检查 | 结果 |
+|---|---|
+| 内核 | `6.6.144-4k-g01ee97578159`，构建时间 `Thu Dec 3 04:25:21 UTC 2026` |
+| `CONFIG_NOMOUNT` | `=y` |
+| `/proc/modules` | 没有 `nomount`（内建，非 LKM） |
+| dmesg | 只有 `Key type nomount registered` / `boot completed safely`，没有 `Loading LKM` |
+| `nm version` | `23` |
+| `nm rule add/list/del` | 正常，虚拟文件可读、无 mount |
+| `nm uid add/del` | 正常，无重启/panic |
+| SUSFS | `ksud susfs status` = `true` |
+| 全开功能 | BBR/fq、cgroup、nftables、TTL/NTFS3、USB 串口、NTSync 全部正常 |
+
+完整实现过程、使用教程和注意事项见 [`docs/nomount.md`](docs/nomount.md)。
 
 ### 已知细节
 
@@ -1152,7 +1178,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
-- **2026-12-03（NoMount）**：新增 `enable_nomount`（默认开），把 NoMount v2.3.1 `kernel/src` 内建到 `fs/nomount`，使用 `CONFIG_NOMOUNT=y`；元模块仍由用户安装。CRC 实测 **0/593**、已有符号 0 变化、新增导出符号 0。真机已验证 LKM 模式注入和 UID 隔离正常。
+- **2026-12-03（NoMount）**：新增 `enable_nomount`（默认开），把 NoMount v2.3.1 `kernel/src` 内建到 `fs/nomount`，使用 `CONFIG_NOMOUNT=y`；元模块仍由用户安装。CRC 实测 **0/593**、已有符号 0 变化、新增导出符号 0。已发布 `-full-nomount-nft` 并真机验证内建生效：`/proc/modules` 无 nomount、`nm rule/uid` 正常、与 SUSFS 共存。完整实现过程、使用教程和注意事项见 [`docs/nomount.md`](docs/nomount.md)。
 - **2026-12-02（nftables）**：新增 `enable_nftables` 开关（默认关）和补丁后 CRC 模式；`scripts/apply_nftables_netns_patch.py` 把 `gencursor` 挪进 `nftables_pernet`，保持 `struct net` ABI。CRC 实测 **0/593**、0 个已有符号 CRC 变化、新增 63 个符号。已发布 `-full-nft-test` 并真机验证：nft 规则 / set 可正常下发、CPU/PID cgroup 实测生效、570 个模块 0 CRC 拒绝。刻意关闭 `NFT_SYNPROXY`（`SYN_COOKIES`）和 `NF_FLOW_TABLE`（`netns_ft`）。详细记录见 [`docs/nftables.md`](docs/nftables.md)。
 - **2026-12-02（真机体检 / 排错文档）**：README 新增「真机长期运行健康检查」和「DTB flags 说明」两节，记录 `sched_walt` WARN、loadavg 假负载、droidspaces AVC、`pfifo_fast` 覆盖、NTsync 标签等良性日志的判定方法与复现命令。
 - **2026-12-02（模块覆盖 CI）**：`crc-test.yml` 增加 `Module coverage` 任务，自动比对设备树 439 个 `modules.load` 与设备快照 593 个；新增 `config/device-modules.txt`、`config/device-tree-modules.txt`、`scripts/check_module_coverage.py`。
