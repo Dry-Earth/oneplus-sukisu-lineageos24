@@ -184,10 +184,12 @@ build 任务（约 13–20 分钟）
 | 可选 cgroup 变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup` | ❌ | 同上 + `--cpus` / `--pids-limit` |
 | 可选 USB 串口变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-usb` | ❌ | 默认 + CH341 / CP210x / PL2303 |
 | cgroup + USB | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup-usb` | ❌ | 两者都带 |
-| **全开版** | `lineage-24.0-<日期>-hummer-sukisu-susfs-full` | ❌ | 默认 + cgroup + USB 串口 + BBR 默认 |
+| **全开版（定时 20:00）** | `lineage-24.0-<日期>-hummer-sukisu-susfs-full` | ❌ | SUSFS + Droidspaces + cgroup + NTSync + extras + USB 串口 + BBR + NoMount；**不含 nftables** |
 | nftables 测试 | `lineage-24.0-<日期>-hummer-sukisu-susfs-nft-test` | ❌ | 默认 + nftables（不含 synproxy / flow offload） |
 | 全开 + nftables | `lineage-24.0-<日期>-hummer-sukisu-susfs-full-nft-test` | ❌ | 全开 + nftables |
 | 全开 + NoMount + nftables | `lineage-24.0-<日期>-hummer-sukisu-susfs-full-nomount-nft` | ❌ | 全开 + nftables + NoMount 内建 |
+
+> 定时 20:00 的“全开”是 workflow 里的**固定列表**，不是自动枚举所有开关；以后新增且默认关闭的功能，需要显式加进 20:00 分支，或手动派发。
 
 带 `tag_suffix` 的版本都是正式 Release（不是 prerelease），但**不占用 Latest 标记**；只有 `*-test` 后缀才是 prerelease。默认版用空 suffix 构建，占 Latest。
 
