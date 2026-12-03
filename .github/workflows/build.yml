@@ -1133,8 +1133,10 @@ jobs:
           mkdir -p modules-zip
           ( cd modules/ntsync && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/NTsync-perm.zip" . >/dev/null )
           ( cd modules/bbr   && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/BBR-enable.zip" . >/dev/null )
+          ( cd modules/logbox && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/LogBox.zip" . >/dev/null )
           unzip -l modules-zip/NTsync-perm.zip
           unzip -l modules-zip/BBR-enable.zip
+          unzip -l modules-zip/LogBox.zip
 
       - name: Download official SukiSU Nova manager APK
         run: |
@@ -1254,7 +1256,7 @@ jobs:
           - NoMount: $( [ "${ENABLE_NOMOUNT}" = "true" ] && echo "内核内建 CONFIG_NOMOUNT（仍需安装 NoMount 元模块）" || echo "未启用" )
           - USB 串口: $( [ "${ENABLE_USB_SERIAL}" = "true" ] && echo "CH341 / CP210x / PL2303（内置 USB_SERIAL）" || echo "仅厂商提供的 FTDI" )
           - BBR: $( [ "${ENABLE_BBR_DEFAULT}" = "true" ] && echo "默认拥塞控制 = bbr + fq" || echo "cubic（可装 BBR-enable 模块切换）" )
-          - 辅助模块: NTsync-perm.zip（/dev/ntsync 权限）、BBR-enable.zip（运行时切换 BBR）
+          - 辅助模块: NTsync-perm.zip（/dev/ntsync 权限）、BBR-enable.zip（运行时切换 BBR）、LogBox.zip（日志查看/导出/清理）
           - CVE-2026-43499: 6.6.144 上游已包含修复
           - 工具链: ${CLANG_REV}
           - 管理器: SukiSU-Nova-manager.apk (${SUKISU_APK_SHA256})

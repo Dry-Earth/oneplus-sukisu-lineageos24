@@ -532,12 +532,13 @@ dmesg | grep -iE 'ch341|cp210|pl2303|ftdi'
 
 ## 🧩 辅助模块
 
-每次构建都会把两个 Magisk / KernelSU 模块打包进 Release：
+每次构建都会把三个 Magisk / KernelSU 模块打包进 Release：
 
 | 模块 | 作用 |
 |---|---|
 | `NTsync-perm.zip` | 把 `/dev/ntsync` 标成 `u:object_r:ntsync_device:s0`，并允许 `untrusted_app` / `shell` 读写与 ioctl；Termux / Winlator / Wine 不再被 SELinux 拦 |
 | `BBR-enable.zip` | 运行时把拥塞控制切到 BBR（`fq` + `tcp_fastopen=3` + `tcp_mtu_probing=1`），不需要重刷内核 |
+| `LogBox.zip` | 查看/导出/清理内核、崩溃、ANR、tombstone、dropbox、KSU 日志；带 WebUI 和 `logctl` CLI |
 
 安装：KernelSU / SukiSU / Magisk 管理器 → 模块 → 从本地安装 → 选 zip → 重启。
 
@@ -555,6 +556,23 @@ adb shell dmesg | grep ntsync
 adb shell cat /proc/sys/net/ipv4/tcp_congestion_control   # bbr
 adb shell cat /proc/sys/net/core/default_qdisc            # fq
 ```
+
+### LogBox 日志工具
+
+安装 `LogBox.zip` 后，管理器模块页有 WebUI；也可以在 Termux / ADB 里用 CLI：
+
+```bash
+su -c /data/adb/modules/logbox/bin/logctl status
+su -c /data/adb/modules/logbox/bin/logctl errors --all
+su -c /data/adb/modules/logbox/bin/logctl list
+su -c /data/adb/modules/logbox/bin/logctl export --all
+su -c /data/adb/modules/logbox/bin/logctl clean --all --yes
+```
+
+- `errors` 单独看内核 BUG/Oops/WARNING、crash buffer、FATAL/ANR/Watchdog、tombstone/ANR/dropbox
+- `export` 导出到 `/sdcard/Download/LogBox/<时间>/`，并生成 `logbox-<时间>.tar.gz`
+- `clean` 必须先加 `--yes`，会先备份到 `/data/adb/logbox/backups/`，再清理 dmesg / logcat / tombstones / ANR / dropbox / KSU 日志
+- WebUI 按钮对应同样的操作，清理前会弹确认
 
 可在 `/data/adb/bbr.conf` 覆盖参数：
 
@@ -1180,6 +1198,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-03（LogBox）**：新增 `LogBox.zip` 辅助模块，提供 WebUI 和 `logctl` CLI，可查看内核/崩溃/ANR/tombstone/dropbox/KSU 日志，支持导出到 `/sdcard/Download/LogBox`，以及先备份再清理；随 Release 打包。
 - **2026-12-03（全开自动枚举）**：20:00 定时全开改为 `scripts/full_profile.py` 自动读取 `build.yml` 中所有 `enable_*` 输入并置为 `true`；新增功能只要按 `enable_*` 约定接入，就会自动进入全开版，不再维护单独列表。
 - **2026-12-03（NoMount）**：新增 `enable_nomount`（默认开），把 NoMount v2.3.1 `kernel/src` 内建到 `fs/nomount`，使用 `CONFIG_NOMOUNT=y`；元模块仍由用户安装。CRC 实测 **0/593**、已有符号 0 变化、新增导出符号 0。已发布 `-full-nomount-nft` 并真机验证内建生效：`/proc/modules` 无 nomount、`nm rule/uid` 正常、与 SUSFS 共存。完整实现过程、使用教程和注意事项见 [`docs/nomount.md`](docs/nomount.md)。
 - **2026-12-02（nftables）**：新增 `enable_nftables` 开关（默认关）和补丁后 CRC 模式；`scripts/apply_nftables_netns_patch.py` 把 `gencursor` 挪进 `nftables_pernet`，保持 `struct net` ABI。CRC 实测 **0/593**、0 个已有符号 CRC 变化、新增 63 个符号。已发布 `-full-nft-test` 并真机验证：nft 规则 / set 可正常下发、CPU/PID cgroup 实测生效、570 个模块 0 CRC 拒绝。刻意关闭 `NFT_SYNPROXY`（`SYN_COOKIES`）和 `NF_FLOW_TABLE`（`netns_ft`）。详细记录见 [`docs/nftables.md`](docs/nftables.md)。
