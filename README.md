@@ -237,8 +237,9 @@ tag_suffix=-full
 | 项目 | 位置（`.github/workflows/build.yml`） | 当前值 | 更新方式 | 自动？ |
 |---|---|---|---|---|
 | **SUSFS** | input `susfs_commit` | `b41077f9…` | 改默认值，或触发时填 input | 手动 |
-| **SukiSU 驱动** | input `sukisu_ref` | `latest`（开 SUSFS 时强制 `builtin-new`） | 填 tag / commit 可固定；`latest` 跟随上游 | 半自动 |
+| **SukiSU 驱动** | input `sukisu_ref` | `latest`（SUSFS 时实际是 `builtin-new` 分支 tip） | 填 tag / commit 可固定；分支 tip 会移动 | 半自动 |
 | **SukiSU 管理器 APK** | `resolve` 时从官方 latest release 解析 | 当前 v3.0.0，`1202adb8…` | 不需要手动 | 自动 |
+| **NoMount 内核** | `NOMOUNT_COMMIT`（step env + build env） | `dcd77d03…`（v2.3.1） | 改 env；用户态元模块需单独更新 | 手动 |
 | **Droidspaces SYSVIPC 补丁** | `DROIDSPACES_COMMIT`（step env） | `77e63323…` | 改 step env | 手动 |
 | **cgroup kABI 补丁** | `CGROUP_KABI_COMMIT`（step env） | `dc0f76be…` | 改 step env | 手动 |
 | **NTsync 补丁** | `NTSYNC_COMMIT`（step env） | `dc0f76be…` | 改 step env | 手动 |
@@ -252,6 +253,8 @@ tag_suffix=-full
 - cgroup 和 NTsync 共用 Goldzxcbug 仓库的同一个 commit（`dc0f76be…`），改一个要同步另一个。
 - 改任何 pin 后，建议先跑一次 `CRC test (cgroup limits kABI)` 确认 **0 / 593**，再发正式版。
 - clang 的 manifest commit 和版本目录都自动解析；只有官方内核缺少 banner 时才会用到 fallback。
+- **定时构建只自动跟随 LineageOS nightly**；SUSFS / NoMount / Droidspaces / Goldzxcbug / AnyKernel3 / Magisk 都是固定 pin，上游更新不会自动触发构建。要升级就改 pin，再手动 Run 或等新的 nightly。
+- SukiSU 管理器发新 release 会触发重建（skip 逻辑会比较 `sukisu_release` 和 `manager_apk_sha256`）；但 SukiSU 驱动在 SUSFS 下跟的是 `builtin-new` 分支 tip，只有真正构建时才解析，不会单独触发。
 
 ---
 
