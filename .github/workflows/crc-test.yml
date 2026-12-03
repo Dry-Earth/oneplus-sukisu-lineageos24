@@ -14,6 +14,7 @@ name: CRC test (cgroup limits kABI)
 #   droidspaces-ntsync       容器 + NTsync 驱动（验证新增符号不影响原厂模块 CRC）
 #   droidspaces-extras       容器 + NTsync + TTL/NTFS3 + USB 串口（同上）
 #   droidspaces-nftables     容器 + nftables（验证 struct net 布局不变）
+#   droidspaces-nomount      容器 + NoMount 内核支持（验证新增代码不影响已有 CRC）
 #
 # 另有 module-coverage 任务：拉取设备树 modules.load 列表，与
 # config/device-tree-modules.txt（基线）和 config/device-modules.txt（设备快照）比对。
@@ -50,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi, droidspaces-ntsync, droidspaces-extras, droidspaces-nftables]
+        mode: [stock, droidspaces, droidspaces-cgroup, droidspaces-cgroup-kabi, droidspaces-ntsync, droidspaces-extras, droidspaces-nftables, droidspaces-nomount]
     steps:
       - name: Free disk space
         run: |
@@ -206,6 +207,27 @@ jobs:
           grep -q 'struct netns_nftables' ws/common/include/net/netns/nftables.h
           grep -q 'u8[[:space:]]*gencursor;' ws/common/include/net/netfilter/nf_tables.h
 
+      - name: Integrate NoMount kernel support
+        if: matrix.mode == 'droidspaces-nomount'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOMOUNT_REPO: maxsteeel/nomount
+          NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
+        run: |
+          set -euxo pipefail
+          git init -q ws/nomount
+          git -C ws/nomount remote add origin "https://github.com/${NOMOUNT_REPO}.git"
+          if ! git -C ws/nomount fetch -q --depth 1 --no-tags origin "${NOMOUNT_COMMIT}"; then
+            git -C ws/nomount fetch -q --no-tags --depth 200 origin master
+          fi
+          git -C ws/nomount checkout -q "${NOMOUNT_COMMIT}"
+          test "$(git -C ws/nomount rev-parse HEAD)" = "${NOMOUNT_COMMIT}"
+          grep -q 'config NOMOUNT' ws/nomount/kernel/src/Kconfig
+          python3 scripts/integrate_nomount.py ws/common ws/nomount/kernel/src
+          test -e ws/common/fs/nomount/nomount.c
+          grep -q 'fs/nomount/Kconfig' ws/common/fs/Kconfig
+          grep -q 'CONFIG_NOMOUNT' ws/common/fs/Makefile
+
       - name: Download official boot.img and magiskboot
         run: |
           set -euxo pipefail
@@ -268,6 +290,10 @@ jobs:
               args+=(--fragment config/hummer_droidspaces.config
                      --fragment config/hummer_nftables.config)
               ;;
+            droidspaces-nomount)
+              args+=(--fragment config/hummer_droidspaces.config
+                     --fragment config/hummer_nomount.config)
+              ;;
             *)
               echo "unknown mode: ${MODE}"
               exit 1
@@ -314,6 +340,11 @@ jobs:
               exit 1
             fi
             echo "nftables enabled"
+          fi
+          if [ "${MODE}" = "droidspaces-nomount" ]; then
+            grep -q '^CONFIG_NOMOUNT=y' .config
+            test -e fs/nomount/nomount.c
+            echo "nomount enabled"
           fi
 
       - name: Build vmlinux

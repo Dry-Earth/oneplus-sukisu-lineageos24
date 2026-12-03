@@ -72,6 +72,10 @@ on:
         description: "集成 nftables（NF_TABLES + NFT_*，保留 struct net ABI；不含 synproxy）"
         type: boolean
         default: false
+      enable_nomount:
+        description: "集成 NoMount 内核支持（VFS 路径重定向；元模块仍需单独安装）"
+        type: boolean
+        default: true
       tag_suffix:
         description: "可选：Release tag 后缀（例如 -droidspaces-test，用于验证构建，不影响稳定版资产）"
         required: false
@@ -140,6 +144,7 @@ jobs:
       usb_serial: ${{ steps.meta.outputs.usb_serial }}
       bbr_default: ${{ steps.meta.outputs.bbr_default }}
       nftables: ${{ steps.meta.outputs.nftables }}
+      nomount: ${{ steps.meta.outputs.nomount }}
       tag_suffix: ${{ steps.meta.outputs.tag_suffix }}
       clang_sha: ${{ steps.meta.outputs.clang_sha }}
       sukisu_ref: ${{ steps.sukisu.outputs.driver_ref }}
@@ -166,6 +171,7 @@ jobs:
           ENABLE_USB_SERIAL: ${{ inputs.enable_usb_serial }}
           ENABLE_BBR_DEFAULT: ${{ inputs.enable_bbr_default }}
           ENABLE_NFTABLES: ${{ inputs.enable_nftables }}
+          ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           TAG_SUFFIX: ${{ inputs.tag_suffix }}
           DEVICE: ${{ env.DEVICE }}
@@ -193,6 +199,7 @@ jobs:
           if [ -z "${ENABLE_USB_SERIAL}" ]; then ENABLE_USB_SERIAL=false; fi
           if [ -z "${ENABLE_BBR_DEFAULT}" ]; then ENABLE_BBR_DEFAULT=false; fi
           if [ -z "${ENABLE_NFTABLES}" ]; then ENABLE_NFTABLES=false; fi
+          if [ -z "${ENABLE_NOMOUNT}" ]; then ENABLE_NOMOUNT=true; fi
           # nftables 是实验功能：未指定后缀时自动生成 -nft-test（prerelease，不占 Latest）
           if [ "${ENABLE_NFTABLES}" = "true" ] && [ -z "${TAG_SUFFIX:-}" ]; then
             if [ "${ENABLE_USB_SERIAL}" = "true" ]; then
@@ -217,7 +224,7 @@ jobs:
             echo "::error::enable_cgroup_limits is experimental; set tag_suffix (e.g. -cgroup-kabi-test)"
             exit 1
           fi
-          export ENABLE_SUSFS ENABLE_DROIDSPACES ENABLE_CGROUP_LIMITS ENABLE_NTSYNC ENABLE_EXTRAS ENABLE_USB_SERIAL ENABLE_BBR_DEFAULT ENABLE_NFTABLES TAG_SUFFIX
+          export ENABLE_SUSFS ENABLE_DROIDSPACES ENABLE_CGROUP_LIMITS ENABLE_NTSYNC ENABLE_EXTRAS ENABLE_USB_SERIAL ENABLE_BBR_DEFAULT ENABLE_NFTABLES ENABLE_NOMOUNT TAG_SUFFIX
           python3 scripts/resolve_build.py
 
       - name: Resolve latest official SukiSU Nova release
@@ -326,12 +333,14 @@ jobs:
       ENABLE_USB_SERIAL: ${{ needs.resolve.outputs.usb_serial }}
       ENABLE_BBR_DEFAULT: ${{ needs.resolve.outputs.bbr_default }}
       ENABLE_NFTABLES: ${{ needs.resolve.outputs.nftables }}
+      ENABLE_NOMOUNT: ${{ needs.resolve.outputs.nomount }}
       TAG_SUFFIX: ${{ needs.resolve.outputs.tag_suffix }}
       SUKISU_REF: ${{ needs.resolve.outputs.sukisu_ref }}
       SUKISU_TAG: ${{ needs.resolve.outputs.sukisu_tag }}
       SUKISU_APK_URL: ${{ needs.resolve.outputs.sukisu_apk_url }}
       SUKISU_APK_SHA256: ${{ needs.resolve.outputs.sukisu_apk_sha256 }}
       SUSFS_COMMIT: ${{ inputs.susfs_commit || 'b41077f9aac029bc1f80df1257496a81ae3e572f' }}
+      NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
     steps:
       - name: Free disk space
         run: |
@@ -499,6 +508,27 @@ jobs:
           fi
           grep -q 'u8[[:space:]]*gencursor;' ws/common/include/net/netfilter/nf_tables.h
           test -z "$(find ws/common -name '*.rej' -print -quit)"
+
+      - name: Integrate NoMount kernel support (built-in)
+        if: ${{ needs.resolve.outputs.nomount == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOMOUNT_REPO: maxsteeel/nomount
+          NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
+        run: |
+          set -euxo pipefail
+          git init -q ws/nomount
+          git -C ws/nomount remote add origin "https://github.com/${NOMOUNT_REPO}.git"
+          if ! git -C ws/nomount fetch -q --depth 1 --no-tags origin "${NOMOUNT_COMMIT}"; then
+            git -C ws/nomount fetch -q --no-tags --depth 200 origin master
+          fi
+          git -C ws/nomount checkout -q "${NOMOUNT_COMMIT}"
+          test "$(git -C ws/nomount rev-parse HEAD)" = "${NOMOUNT_COMMIT}"
+          grep -q 'config NOMOUNT' ws/nomount/kernel/src/Kconfig
+          python3 scripts/integrate_nomount.py ws/common ws/nomount/kernel/src
+          test -e ws/common/fs/nomount/nomount.c
+          grep -q 'fs/nomount/Kconfig' ws/common/fs/Kconfig
+          grep -q 'CONFIG_NOMOUNT' ws/common/fs/Makefile
 
       - name: Verify CVE-2026-43499 user-ns fix is present
         # 6.6.144 已从上游 stable 回合该修复；这里做成硬校验，
@@ -758,6 +788,7 @@ jobs:
           ENABLE_USB_SERIAL: ${{ needs.resolve.outputs.usb_serial }}
           ENABLE_BBR_DEFAULT: ${{ needs.resolve.outputs.bbr_default }}
           ENABLE_NFTABLES: ${{ needs.resolve.outputs.nftables }}
+          ENABLE_NOMOUNT: ${{ needs.resolve.outputs.nomount }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -788,6 +819,9 @@ jobs:
           if [ "${ENABLE_NFTABLES}" = "true" ]; then
             args+=(--fragment config/hummer_nftables.config)
           fi
+          if [ "${ENABLE_NOMOUNT}" = "true" ]; then
+            args+=(--fragment config/hummer_nomount.config)
+          fi
           python3 scripts/prepare_config.py "${args[@]}"
           cd ws/common
           make ARCH=arm64 LLVM=1 olddefconfig
@@ -802,6 +836,7 @@ jobs:
           ENABLE_USB_SERIAL: ${{ needs.resolve.outputs.usb_serial }}
           ENABLE_BBR_DEFAULT: ${{ needs.resolve.outputs.bbr_default }}
           ENABLE_NFTABLES: ${{ needs.resolve.outputs.nftables }}
+          ENABLE_NOMOUNT: ${{ needs.resolve.outputs.nomount }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -844,6 +879,9 @@ jobs:
           fi
           if [ "${ENABLE_NFTABLES}" = "true" ]; then
             opts="${opts} CONFIG_NF_TABLES CONFIG_NF_TABLES_INET CONFIG_NFT_NAT CONFIG_NFT_COMPAT"
+          fi
+          if [ "${ENABLE_NOMOUNT}" = "true" ]; then
+            opts="${opts} CONFIG_NOMOUNT"
           fi
           for opt in ${opts}; do
             grep -q "^${opt}=y" .config || {
@@ -888,6 +926,13 @@ jobs:
               fi
             done
             echo "nftables ABI guards OK (no SYN_COOKIES / flow table)"
+          fi
+          if [ "${ENABLE_NOMOUNT}" = "true" ]; then
+            test -e fs/nomount/nomount.c
+            test -e fs/nomount/nomount.h
+            grep -q 'fs/nomount/Kconfig' fs/Kconfig
+            grep -q 'CONFIG_NOMOUNT' fs/Makefile
+            echo "NoMount kernel source present"
           fi
           # 页大小 / 页表级别必须与官方 boot.img 的 config 完全一致（vendor_dlkm ABI）
           for sym in CONFIG_ARM64_4K_PAGES CONFIG_ARM64_16K_PAGES CONFIG_ARM64_64K_PAGES CONFIG_PGTABLE_LEVELS; do
@@ -981,6 +1026,10 @@ jobs:
                   "CONFIG_SYN_COOKIES": "n",
                   "CONFIG_NF_FLOW_TABLE": "n",
                   "CONFIG_NFT_SYNPROXY": "n",
+              })
+          if os.environ.get("ENABLE_NOMOUNT") == "true":
+              expected_value.update({
+                  "CONFIG_NOMOUNT": "y",
               })
           # Kconfig 计算出来的符号，不写进 .config，允许缺失/变化
           computed = {"CONFIG_MODULE_SCMVERSION", "CONFIG_RUST_IS_AVAILABLE"}
@@ -1124,6 +1173,9 @@ jobs:
             echo "bbr_default: ${ENABLE_BBR_DEFAULT}"
             echo "nftables_enabled: ${ENABLE_NFTABLES}"
             echo "nftables_synproxy: false"
+            echo "nomount_enabled: ${ENABLE_NOMOUNT}"
+            echo "nomount_mode: built-in"
+            echo "nomount_commit: ${NOMOUNT_COMMIT}"
             echo "toolchain: ${CLANG_REV}"
             echo "manager_apk: SukiSU-Nova-manager.apk"
             echo "manager_apk_sha256: ${SUKISU_APK_SHA256}"
@@ -1133,7 +1185,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: hummer-${{ needs.resolve.outputs.variant }}-${{ needs.resolve.outputs.date }}${{ needs.resolve.outputs.droidspaces == 'true' && '-droidspaces' || '' }}${{ needs.resolve.outputs.cgroup_limits == 'true' && '-cgroup' || '' }}${{ needs.resolve.outputs.usb_serial == 'true' && '-usb' || '' }}${{ needs.resolve.outputs.nftables == 'true' && '-nft' || '' }}
+          name: hummer-${{ needs.resolve.outputs.variant }}-${{ needs.resolve.outputs.date }}${{ needs.resolve.outputs.droidspaces == 'true' && '-droidspaces' || '' }}${{ needs.resolve.outputs.cgroup_limits == 'true' && '-cgroup' || '' }}${{ needs.resolve.outputs.usb_serial == 'true' && '-usb' || '' }}${{ needs.resolve.outputs.nftables == 'true' && '-nft' || '' }}${{ needs.resolve.outputs.nomount == 'true' && '-nomount' || '' }}
           if-no-files-found: error
           retention-days: 14
           path: |
@@ -1175,6 +1227,9 @@ jobs:
           if [ "${ENABLE_NFTABLES}" = "true" ]; then
             title="${title} + nftables"
           fi
+          if [ "${ENABLE_NOMOUNT}" = "true" ]; then
+            title="${title} + NoMount"
+          fi
           case "${TAG_SUFFIX:-}" in
             ""|-cgroup|-usb|-cgroup-usb) ;;
             *) title="${title} (${TAG_SUFFIX#-})" ;;
@@ -1195,6 +1250,7 @@ jobs:
           - NTsync: $( [ "${ENABLE_NTSYNC}" = "true" ] && echo "已启用（/dev/ntsync，Wine / Proton / Winlator）" || echo "未启用" )
           - 扩展功能: $( [ "${ENABLE_EXTRAS}" = "true" ] && echo "TTL target / NTFS3" || echo "未启用" )
           - nftables: $( [ "${ENABLE_NFTABLES}" = "true" ] && echo "NF_TABLES + NFT_*（内建；不含 synproxy，保持 struct net ABI）" || echo "未启用" )
+          - NoMount: $( [ "${ENABLE_NOMOUNT}" = "true" ] && echo "内核内建 CONFIG_NOMOUNT（仍需安装 NoMount 元模块）" || echo "未启用" )
           - USB 串口: $( [ "${ENABLE_USB_SERIAL}" = "true" ] && echo "CH341 / CP210x / PL2303（内置 USB_SERIAL）" || echo "仅厂商提供的 FTDI" )
           - BBR: $( [ "${ENABLE_BBR_DEFAULT}" = "true" ] && echo "默认拥塞控制 = bbr + fq" || echo "cubic（可装 BBR-enable 模块切换）" )
           - 辅助模块: NTsync-perm.zip（/dev/ntsync 权限）、BBR-enable.zip（运行时切换 BBR）
@@ -1209,6 +1265,7 @@ jobs:
           - devicetrees: https://github.com/LineageOS/android_kernel_oneplus_sm8750-devicetrees/commit/${DEVICETREES_SHA}
           - SukiSU Nova: https://github.com/SukiSU-Nova/SukiSU-Nova/tree/${SUKISU_REF}
           - SUSFS: https://gitlab.com/simonpunk/susfs4ksu/-/commit/${SUSFS_COMMIT}
+          - NoMount: https://github.com/maxsteeel/nomount/commit/${NOMOUNT_COMMIT}
           - 第三方组件与许可证: https://github.com/${GH_REPO}/blob/main/THIRD_PARTY_NOTICES.md
 
           ### 刷入
