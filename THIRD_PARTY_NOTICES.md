@@ -18,6 +18,7 @@
 | AnyKernel3 | https://github.com/osm0sis/AnyKernel3 | `41f04bdb…` | 见 [`LICENSES/AnyKernel3.txt`](LICENSES/AnyKernel3.txt) | 打包 AnyKernel3 zip |
 | Magisk（magiskboot） | https://github.com/topjohnwu/Magisk | v31.1 | GPL-3.0 | **仅构建时**用于 boot.img 解包/重打包，不随产物分发 |
 | AOSP clang | https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 | 按官方 manifest（当前 `29182889…` / `clang-r596125`） | Apache-2.0 WITH LLVM-exception | **仅构建工具**，不随产物分发 |
+| NoMount（内核部分） | https://github.com/maxsteeel/nomount | v2.3.1 @ `dcd77d03…` | GPL-2.0 | 内建 `fs/nomount`（VFS 路径重定向）；用户态元模块（GPL-3.0）不随本仓库分发 |
 
 ## 对应源码 / Corresponding Source
 
@@ -44,6 +45,7 @@ GPL 组件的完整许可证文本：
 - **SukiSU Nova**：驱动按上游 `builtin-new` 构建，未修改驱动源码；管理器 APK 原样分发。
 - **Goldzxcbug 补丁**：仅对 LineageOS 6.6.144 做 hunk 重定位（`scripts/apply_cgroup_kabi_patch.py`），不改变补丁语义。
 - **AnyKernel3**：仅修改 `anykernel.sh` 的设备名与 boot 分区路径，用于 hummer。
+- **NoMount**：构建时把上游 `kernel/src` 复制到 `fs/nomount/` 并在 `fs/Kconfig` / `fs/Makefile` 注册，源码未修改；用户态 `nm` / 元模块由用户自行安装，不随本仓库或 Release 分发。
 
 ## 免责声明
 
