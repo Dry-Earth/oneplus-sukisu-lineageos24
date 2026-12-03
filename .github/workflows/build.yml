@@ -181,9 +181,10 @@ jobs:
           # schedule 没有 inputs：18:00 默认版，19:00 cgroup 版，20:00 全开版
           if [ -z "${ENABLE_CGROUP_LIMITS}" ]; then
             if [ "${EVENT_SCHEDULE:-}" = "0 12 * * *" ]; then
-              ENABLE_CGROUP_LIMITS=true
-              ENABLE_USB_SERIAL=true
-              ENABLE_BBR_DEFAULT=true
+              # Full profile: every enable_* input in build.yml, automatically.
+              profile="$(python3 scripts/full_profile.py .github/workflows/build.yml)"
+              test -n "${profile}"
+              eval "${profile}"
               if [ -z "${TAG_SUFFIX:-}" ]; then TAG_SUFFIX=-full; fi
             elif [ "${EVENT_SCHEDULE:-}" = "0 11 * * *" ]; then
               ENABLE_CGROUP_LIMITS=true

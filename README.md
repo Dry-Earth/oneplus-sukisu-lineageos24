@@ -184,12 +184,12 @@ build 任务（约 13–20 分钟）
 | 可选 cgroup 变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup` | ❌ | 同上 + `--cpus` / `--pids-limit` |
 | 可选 USB 串口变体 | `lineage-24.0-<日期>-hummer-sukisu-susfs-usb` | ❌ | 默认 + CH341 / CP210x / PL2303 |
 | cgroup + USB | `lineage-24.0-<日期>-hummer-sukisu-susfs-cgroup-usb` | ❌ | 两者都带 |
-| **全开版（定时 20:00）** | `lineage-24.0-<日期>-hummer-sukisu-susfs-full` | ❌ | SUSFS + Droidspaces + cgroup + NTSync + extras + USB 串口 + BBR + NoMount；**不含 nftables** |
+| **全开版（定时 20:00）** | `lineage-24.0-<日期>-hummer-sukisu-susfs-full` | ❌ | 自动启用 `build.yml` 里所有 `enable_*`（当前：SUSFS、Droidspaces、cgroup、NTSync、extras、USB、BBR、nftables、NoMount） |
 | nftables 测试 | `lineage-24.0-<日期>-hummer-sukisu-susfs-nft-test` | ❌ | 默认 + nftables（不含 synproxy / flow offload） |
 | 全开 + nftables | `lineage-24.0-<日期>-hummer-sukisu-susfs-full-nft-test` | ❌ | 全开 + nftables |
 | 全开 + NoMount + nftables | `lineage-24.0-<日期>-hummer-sukisu-susfs-full-nomount-nft` | ❌ | 全开 + nftables + NoMount 内建 |
 
-> 定时 20:00 的“全开”是 workflow 里的**固定列表**，不是自动枚举所有开关；以后新增且默认关闭的功能，需要显式加进 20:00 分支，或手动派发。
+> 定时 20:00 的“全开”会自动读取 `workflow_dispatch` 下所有 `enable_*` 输入并全部置为 `true`；以后新增 `enable_*` 不需要再改全开列表（但仍需把功能接入 resolve / build 步骤）。同日期同 tag 的 Release 已存在且管理器未变时仍会跳过。
 
 带 `tag_suffix` 的版本都是正式 Release（不是 prerelease），但**不占用 Latest 标记**；只有 `*-test` 后缀才是 prerelease。默认版用空 suffix 构建，占 Latest。
 
@@ -1180,6 +1180,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-03（全开自动枚举）**：20:00 定时全开改为 `scripts/full_profile.py` 自动读取 `build.yml` 中所有 `enable_*` 输入并置为 `true`；新增功能只要按 `enable_*` 约定接入，就会自动进入全开版，不再维护单独列表。
 - **2026-12-03（NoMount）**：新增 `enable_nomount`（默认开），把 NoMount v2.3.1 `kernel/src` 内建到 `fs/nomount`，使用 `CONFIG_NOMOUNT=y`；元模块仍由用户安装。CRC 实测 **0/593**、已有符号 0 变化、新增导出符号 0。已发布 `-full-nomount-nft` 并真机验证内建生效：`/proc/modules` 无 nomount、`nm rule/uid` 正常、与 SUSFS 共存。完整实现过程、使用教程和注意事项见 [`docs/nomount.md`](docs/nomount.md)。
 - **2026-12-02（nftables）**：新增 `enable_nftables` 开关（默认关）和补丁后 CRC 模式；`scripts/apply_nftables_netns_patch.py` 把 `gencursor` 挪进 `nftables_pernet`，保持 `struct net` ABI。CRC 实测 **0/593**、0 个已有符号 CRC 变化、新增 63 个符号。已发布 `-full-nft-test` 并真机验证：nft 规则 / set 可正常下发、CPU/PID cgroup 实测生效、570 个模块 0 CRC 拒绝。刻意关闭 `NFT_SYNPROXY`（`SYN_COOKIES`）和 `NF_FLOW_TABLE`（`netns_ft`）。详细记录见 [`docs/nftables.md`](docs/nftables.md)。
 - **2026-12-02（真机体检 / 排错文档）**：README 新增「真机长期运行健康检查」和「DTB flags 说明」两节，记录 `sched_walt` WARN、loadavg 假负载、droidspaces AVC、`pfifo_fast` 覆盖、NTsync 标签等良性日志的判定方法与复现命令。
