@@ -111,7 +111,7 @@ errors_cmd() {
     mode=${1:---all}
     if [ "$mode" = "--kernel" ] || [ "$mode" = "--all" ]; then
         echo "===== 内核错误 / 警告 ====="
-        dmesg 2>/dev/null | grep -iE 'BUG:|Oops|Kernel panic|WARNING:|Call trace|hung task|RCU stall|soft lockup|Unable to handle|general protection|invalid opcode|disagrees about version|invalid module format|Unknown symbol|watchdog: BUG' | tail -n 150
+        dmesg 2>/dev/null | grep -E '(^|[^[:alnum:]_])(BUG:|Oops:|Internal error:|Kernel panic|WARNING:|Call trace|hung task|RCU stall|soft lockup|Unable to handle|general protection|invalid opcode|disagrees about version|invalid module format|Unknown symbol|watchdog: BUG)' | tail -n 150
         echo
     fi
     if [ "$mode" = "--app" ] || [ "$mode" = "--all" ]; then
