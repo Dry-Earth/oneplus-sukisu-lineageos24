@@ -416,6 +416,18 @@ Android 是 **v1 + v2 混合**：CPU / CPUSET / BLKIO 还在 v1，memory / pids 
 - 建议先移除 `droidspaces_lkm` 模块（它是 LKM 模拟方案，与原生 namespace 支持重复）；
 - 验证构建可以用 `tag_suffix`（例如 `-droidspaces-test`）发成 prerelease，不影响稳定版。
 
+### 容器内 GPU 加速（Mesa 27 / kgsl）
+
+Droidspaces 容器可以直通 Adreno GPU。内核侧不需要改动（`msm_kgsl` / `msm_drm` 来自官方 `vendor_dlkm`），但容器用户态需要一套 Mesa 27 + LLVM 19.1 兼容层，发行版仓库自带的 Mesa 通常无法初始化 EGL。
+
+- 容器配置：`enable_gpu_mode=1`、`env_file=.../.env`
+- 环境变量：`MESA_LOADER_DRIVER_OVERRIDE=kgsl`、`TU_DEBUG=noconform`
+- 组件：`lfdevs/mesa-for-android-container` 的 Mesa 27、`/opt/mesa27-compat`（LLVM 19.1 + 旧 libxml2）、`ld.so.conf.d` 注入
+- 实测（Kali / DryKali，Adreno 830）：OpenGL 4.6、GLES 3.2、Vulkan Turnip 1.4.368，EGL 走 GBM / surfaceless
+- `Enforcing` 下正常，不需要把 SELinux 改成 permissive
+
+完整部署、验证、已知提示与回滚步骤见 [`docs/droidspaces-gpu.md`](docs/droidspaces-gpu.md)。
+
 ---
 
 ## 🎮 NTsync（默认开启）
@@ -837,7 +849,11 @@ lineage-24.0-20261127-hummer-sukisu-susfs-full-nomount-nft
 | 版本串多 `+` | `uname -r` 和官方不一致，模块 vermagic 不匹配 | 检出后 `rm -rf .git`，并显式传 `KERNELRELEASE` |
 | 缺 BTF | 卡一加 logo | 配置必须从官方 `boot.img` 提取，不能用仓库里的 `device.config` |
 
-### 3. 启动日志里的 `pmic_arb_wait_for_done` WARN
+### 3. 启动日志里的三类良性告警（pmic / fsck / eBPF）
+
+真机日志里最常见的三条都不是故障，完整判定见 [`docs/known-logs.md`](docs/known-logs.md)。
+
+#### 3.1 `pmic_arb_wait_for_done`
 
 ```
 spmi spmi-0: pmic_arb_wait_for_done: 0xd 0x104: transaction failed (0x3)
@@ -847,8 +863,29 @@ pmic-spmi: probe of 0-0d failed with error -5
 
 - **含义**：设备树里的 `qcom,spmi-pmic` 节点（SPMI 从地址 0x04 / 0x0d）没有响应，通用驱动读 revision 超时后打 `WARN`，probe 返回 `-EIO`。
 - **来源**：`spmi_pmic_arb` / `qcom_spmi_pmic` 是 `vendor_dlkm` 里的原厂模块，我们只编译 `Image`，没动它们；`.config` 也来自官方 `boot.img`（`CONFIG_MFD_SPMI_PMIC=m`）。官方 stock boot 同样会打印。
-- **影响**：无。充电、电量、温度、振动等走 `qti_pmic_glink` / `qcom_spmi_adc5_gen3` 等驱动，功能正常；副作用只是内核被标记 `Tainted: G W`。
+- **影响**：无。充电、电量、温度、振动等走 `qti_pmic_glink` / `qcom_spmi_adc5_gen3` 等驱动，功能正常；触发它的那次启动会额外置 `W` taint。
 - **处理**：忽略。不建议为消掉它去关 `CONFIG_MFD_SPMI_PMIC` 或删 DT 节点。
+
+#### 3.2 `fsck.f2fs` 的 linker 警告
+
+```
+fsck.f2fs: linker: Warning: failed to find generated linker configuration from "/linkerconfig/ld.config.txt"
+fsck.f2fs: Info: No error was reported
+```
+
+- **含义**：`fsck.f2fs` 是动态链接的 Android 程序，init / fs_mgr 在启动早期或独立 mount namespace 里调用它时，`/linkerconfig/ld.config.txt` 还没生成/不可见，bootstrap linker 回退到默认路径。
+- **影响**：无，属于 AOSP 自带行为；`No error was reported` 说明 fsck 已正常完成。
+- **处理**：忽略。
+
+#### 3.3 unprivileged eBPF 的 Spectre 提示
+
+```
+WARNING: Unprivileged eBPF is enabled, data leaks possible via Spectre v2 BHB attacks!
+```
+
+- **含义**：`kernel.unprivileged_bpf_disabled=0` 且 Spectre-BHB 缓解处于 `MITIGATED` 时，arm64 `proton-pack.c` 打印的安全姿态提示。eBPF 可运行在内核上下文，理论上能绕过 BHB 缓解做侧信道读取。
+- **影响**：仅为理论攻击面，不影响功能；Android 自身的 netd / bpfloader 以 root/system 运行，不依赖该开关。
+- **处理**：可以不动。要加固可执行 `echo 2 > /proc/sys/kernel/unprivileged_bpf_disabled`（`2` 可回退，`1` 本次开机内不可逆），或在构建时加 `CONFIG_BPF_UNPRIV_DEFAULT_OFF=y`。
 
 ---
 
@@ -1198,6 +1235,7 @@ A：公开仓库连续 60 天无活动时 GitHub 可能暂停 schedule，手动 
 
 ## 📝 版本历史
 
+- **2026-12-05（文档：容器 GPU / 良性日志）**：新增 [`docs/droidspaces-gpu.md`](docs/droidspaces-gpu.md)，记录 Droidspaces 容器（Kali / DryKali）的 Mesa 27 + LLVM 19.1 兼容层、kgsl 环境变量、部署/验证/回滚；新增 [`docs/known-logs.md`](docs/known-logs.md)，汇总 `pmic_arb_wait_for_done`、`fsck.f2fs` linker、unprivileged eBPF 三条良性日志的判定与可选加固。
 - **2026-12-03（LogBox）**：新增 `LogBox.zip` 辅助模块，提供 WebUI 和 `logctl` CLI，可查看内核/崩溃/ANR/tombstone/dropbox/KSU 日志，支持导出到 `/sdcard/Download/LogBox`，以及先备份再清理；随 Release 打包。
 - **2026-12-03（全开自动枚举）**：20:00 定时全开改为 `scripts/full_profile.py` 自动读取 `build.yml` 中所有 `enable_*` 输入并置为 `true`；新增功能只要按 `enable_*` 约定接入，就会自动进入全开版，不再维护单独列表。
 - **2026-12-03（NoMount）**：新增 `enable_nomount`（默认开），把 NoMount v2.3.1 `kernel/src` 内建到 `fs/nomount`，使用 `CONFIG_NOMOUNT=y`；元模块仍由用户安装。CRC 实测 **0/593**、已有符号 0 变化、新增导出符号 0。已发布 `-full-nomount-nft` 并真机验证内建生效：`/proc/modules` 无 nomount、`nm rule/uid` 正常、与 SUSFS 共存。完整实现过程、使用教程和注意事项见 [`docs/nomount.md`](docs/nomount.md)。
